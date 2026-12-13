@@ -1,0 +1,25 @@
+galleries:
+  - slug: songbirds
+    title: Songbirds
+    description: Photos of songbirds
+    listed: true
+
+  - slug: hummingbirds
+    title: Hummingbirds
+    description: Photos of hummingbirds
+    listed: true
+
+  - slug: water-birds
+    title: Water Birds
+    description: Ducks, cranes, sandpipers, and other water birds
+    listed: true
+
+  - slug: birds-of-prey
+    title: Birds of Prey
+    description: Hawks, owls, and other birds of prey
+    listed: true
+
+  - slug: post-assets
+    title: Post Assets
+    description: A gallery for post assets, which is not listed on the homepage.
+    listed: false
