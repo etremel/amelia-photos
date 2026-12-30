@@ -5,7 +5,6 @@ import remarkParse from 'remark-parse';
 import remarkFrontmatter from 'remark-frontmatter';
 import remarkRehype from 'remark-rehype';
 import rehypeStringify from 'rehype-stringify';
-import { parse as parseYaml } from 'yaml';
 import type { Root, Element } from 'hast';
 import { visit } from 'unist-util-visit';
 import type {
@@ -16,6 +15,8 @@ import type {
 } from './types.js';
 import type { SlugIndex } from './slugs.js';
 import { parseContentDate } from './dates.js';
+import { excerpt } from './excerpt.js';
+import { parseYamlFile } from './yaml-errors.js';
 
 // ---------------------------------------------------------------------------
 // Shortcode parsing
@@ -23,7 +24,29 @@ import { parseContentDate } from './dates.js';
 
 const SHORTCODE_REGEX = /\{\{<\s*photo\s+"([^"]+)"\s*>\}\}/g;
 
-export function extractShortcodes(content: string): string[] {
+const markdownParser = unified().use(remarkParse);
+
+/** `content` with inline and fenced code replaced by a space. */
+function withoutCode(content: string): string {
+  let text = '';
+  let end = 0;
+  visit(markdownParser.parse(content), ['code', 'inlineCode'], (node) => {
+    const start = node.position?.start.offset;
+    const stop = node.position?.end.offset;
+    if (start === undefined || stop === undefined) return;
+    text += `${content.slice(end, start)} `;
+    end = stop;
+  });
+  return text + content.slice(end);
+}
+
+/**
+ * The photos named by shortcodes. Those in code are examples: the page shows
+ * them as written (replaceShortcodes in rendering.ts), so they need no photo
+ * (obscura-fzty).
+ */
+export function extractShortcodes(markdown: string): string[] {
+  const content = withoutCode(markdown);
   const slugs: string[] = [];
   let match: RegExpExecArray | null;
   // Reset lastIndex to ensure we start from the beginning
@@ -63,6 +86,16 @@ interface RawBlogFrontmatter {
   summary?: string;
 }
 
+/** `folder` is where the file lies in site/content/, for the error message. */
+function parseFrontmatter(
+  raw: string,
+  folder: 'posts' | 'pages',
+  filePath: string,
+): unknown {
+  // One line before the frontmatter: the opening ---
+  return parseYamlFile(raw, `site/content/${folder}/${basename(filePath)}`, 1);
+}
+
 function isRawFrontmatter(value: unknown): value is RawBlogFrontmatter {
   return typeof value === 'object' && value !== null;
 }
@@ -71,7 +104,7 @@ function parseBlogFrontmatter(
   raw: string,
   filePath: string,
 ): BlogPostFrontmatter {
-  const parsed: unknown = parseYaml(raw);
+  const parsed = parseFrontmatter(raw, 'posts', filePath);
   if (!isRawFrontmatter(parsed) || !parsed.title || !parsed.date) {
     throw new Error(
       `Invalid frontmatter in ${filePath}: title and date are required`,
@@ -105,7 +138,7 @@ function isRawPageFrontmatter(value: unknown): value is RawPageFrontmatter {
 }
 
 function parsePageFrontmatter(raw: string, filePath: string): PageFrontmatter {
-  const parsed: unknown = parseYaml(raw);
+  const parsed = parseFrontmatter(raw, 'pages', filePath);
   if (!isRawPageFrontmatter(parsed) || !parsed.title) {
     throw new Error(`Invalid frontmatter in ${filePath}: title is required`);
   }
@@ -184,6 +217,7 @@ export async function loadBlogPost(
     slug,
     frontmatter,
     content: body,
+    excerpt: excerpt(body),
     renderedContent,
     referencedPhotos,
   };
@@ -225,11 +259,13 @@ export async function loadAllBlogPosts(
 
 export async function loadPage(
   filePath: string,
+  slugIndex: SlugIndex,
   basePath: string,
 ): Promise<Page> {
   const raw = await readFile(filePath, 'utf-8');
   const { frontmatterRaw, body } = extractFrontmatterRaw(raw);
   const frontmatter = parsePageFrontmatter(frontmatterRaw, filePath);
+  resolveShortcodes(extractShortcodes(body), slugIndex, filePath);
   const slug = basename(filePath, extname(filePath));
   const renderedContent = await renderMarkdown(raw, basePath);
 
@@ -243,6 +279,7 @@ export async function loadPage(
 
 export async function loadAllPages(
   pagesDir: string,
+  slugIndex: SlugIndex,
   basePath: string,
 ): Promise<Page[]> {
   let entries: string[];
@@ -260,7 +297,7 @@ export async function loadAllPages(
   const pages: Page[] = [];
   for (const entry of entries) {
     const filePath = resolve(pagesDir, entry);
-    const page = await loadPage(filePath, basePath);
+    const page = await loadPage(filePath, slugIndex, basePath);
     pages.push(page);
   }
 
@@ -268,35 +305,42 @@ export async function loadAllPages(
 }
 
 /**
- * Load optional homepage content from content/pages/index.md.
+ * Load a Markdown file that may be missing, with its shortcodes checked.
  * Returns the rendered HTML string, or undefined if the file doesn't exist.
  */
-export async function loadHomepageContent(
-  pagesDir: string,
+async function loadOptionalText(
+  filePath: string,
+  slugIndex: SlugIndex,
   basePath: string,
 ): Promise<string | undefined> {
-  const filePath = resolve(pagesDir, 'index.md');
+  let raw: string;
   try {
-    const raw = await readFile(filePath, 'utf-8');
-    return await renderMarkdown(raw, basePath);
+    raw = await readFile(filePath, 'utf-8');
   } catch {
     return undefined;
   }
+  const { body } = extractFrontmatterRaw(raw);
+  resolveShortcodes(extractShortcodes(body), slugIndex, filePath);
+  return renderMarkdown(raw, basePath);
+}
+
+/** Load optional homepage content from content/pages/index.md. */
+export async function loadHomepageContent(
+  pagesDir: string,
+  slugIndex: SlugIndex,
+  basePath: string,
+): Promise<string | undefined> {
+  return loadOptionalText(resolve(pagesDir, 'index.md'), slugIndex, basePath);
 }
 
 /**
- * Load optional gallery content from content/photos/<slug>/index.md.
- * Returns the rendered HTML string, or undefined if the file doesn't exist.
+ * Load optional gallery content from content/photos/<slug>/index.md, or the
+ * gallery overview's from content/photos/index.md.
  */
 export async function loadGalleryContent(
   galleryDir: string,
+  slugIndex: SlugIndex,
   basePath: string,
 ): Promise<string | undefined> {
-  const filePath = resolve(galleryDir, 'index.md');
-  try {
-    const raw = await readFile(filePath, 'utf-8');
-    return await renderMarkdown(raw, basePath);
-  } catch {
-    return undefined;
-  }
+  return loadOptionalText(resolve(galleryDir, 'index.md'), slugIndex, basePath);
 }

@@ -21,7 +21,6 @@ function makePhoto(
       license: 'all-rights-reserved',
       photographer: '',
     },
-    exif: {},
     variants: [
       {
         width,
@@ -65,6 +64,15 @@ describe('selectHeroImage', () => {
       'travel/tower',
     );
     expect(result).toBeDefined();
+    expect(result!.photo.slug).toBe('travel/tower');
+  });
+
+  it('accepts the configured photo as its file name (obscura-zvsy)', () => {
+    const result = selectHeroImage(
+      recentPhotos,
+      [gallery, natureGallery],
+      'travel/Tower.JPG',
+    );
     expect(result!.photo.slug).toBe('travel/tower');
   });
 

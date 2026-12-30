@@ -3,7 +3,6 @@ import { resolve, extname } from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
 import type { ExifData } from './types.js';
 import { readExif } from './exif.js';
-import type { ExifWarning } from './exif.js';
 import { formatIsoDay } from './dates.js';
 
 const SUPPORTED_EXTENSIONS = new Set([
@@ -81,22 +80,22 @@ export function sidecarPathForPhoto(photoPath: string): string {
 
 export interface GenerateSidecarsResult {
   readonly generated: readonly string[];
-  readonly warnings: readonly ExifWarning[];
 }
 
+/** `readGps` is `read_gps_from_files` from site.yaml. */
 export async function generateSidecars(
   galleryDir: string,
+  readGps: boolean,
 ): Promise<GenerateSidecarsResult> {
   let entries: string[];
   try {
     const dirEntries = await readdir(galleryDir);
     entries = dirEntries.filter(isPhotoFile);
   } catch {
-    return { generated: [], warnings: [] };
+    return { generated: [] };
   }
 
   const generated: string[] = [];
-  const warnings: ExifWarning[] = [];
 
   for (const entry of entries) {
     const photoPath = resolve(galleryDir, entry);
@@ -106,10 +105,8 @@ export async function generateSidecars(
       continue;
     }
 
-    const exifResult = await readExif(photoPath);
-    if (exifResult.warning) {
-      warnings.push(exifResult.warning);
-    }
+    // EXIF warnings come from gallery loading, which sees the sidecar too
+    const exifResult = await readExif(photoPath, { gps: readGps });
 
     const template = buildSidecarTemplate(exifResult.data);
     const yamlContent = sidecarToYaml(template);
@@ -117,22 +114,21 @@ export async function generateSidecars(
     generated.push(sidecarPath);
   }
 
-  return { generated, warnings };
+  return { generated };
 }
 
 export async function generateAllSidecars(
   photosDir: string,
   gallerySlugs: readonly string[],
+  readGps: boolean,
 ): Promise<GenerateSidecarsResult> {
   const allGenerated: string[] = [];
-  const allWarnings: ExifWarning[] = [];
 
   for (const slug of gallerySlugs) {
     const galleryDir = resolve(photosDir, slug);
-    const result = await generateSidecars(galleryDir);
+    const result = await generateSidecars(galleryDir, readGps);
     allGenerated.push(...result.generated);
-    allWarnings.push(...result.warnings);
   }
 
-  return { generated: allGenerated, warnings: allWarnings };
+  return { generated: allGenerated };
 }

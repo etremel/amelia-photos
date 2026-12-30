@@ -1,7 +1,6 @@
 import nunjucks from 'nunjucks';
 import { resolve, dirname, basename, extname } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import type {
   SiteConfig,
   Gallery,
@@ -11,7 +10,6 @@ import type {
   TagPage,
   LocationPage,
   BuildContext,
-  CrossReferenceGraph,
 } from './types.js';
 import { LICENSE_LABELS, LICENSE_URLS } from './types.js';
 import {
@@ -19,14 +17,16 @@ import {
   sizes,
   bestVariant,
   responsiveImg,
+  sizeAttributes,
 } from './responsive.js';
 import {
+  bareSlug,
   encodeUrlPath,
   legacySlugify,
+  normalizeReference,
   slugifyLocation,
   slugifyTag,
 } from './slugs.js';
-import type { ResolvedNavItem } from './types.js';
 import { resolveNavigation } from './navigation.js';
 import {
   formatDate,
@@ -34,6 +34,12 @@ import {
   formatReadable,
   formatRfc822,
 } from './dates.js';
+import { truncateWords } from './excerpt.js';
+import { photoAlt } from './photo-alt.js';
+import { byDateDesc } from './photo-groups.js';
+import { getBackLinks } from './crossref.js';
+import { everyPhoto } from './hidden-photos.js';
+import { obscuraVersion } from './obscura-version.js';
 
 // ---------------------------------------------------------------------------
 // Nunjucks Environment
@@ -46,7 +52,8 @@ export interface RenderingEngine {
 
 /**
  * Create and configure the Nunjucks rendering environment.
- * Template search order: theme templates first, then fallback base templates.
+ * Only the active theme's templates/ folder is searched: every theme brings
+ * all the templates the build renders.
  */
 export function createRenderingEngine(
   themeTemplatesDir: string,
@@ -82,11 +89,20 @@ export function createRenderingEngine(
     String(now.getSeconds()).padStart(2, '0');
   env.addGlobal('build_timestamp', ts);
 
-  // Obscura version — read from package.json at startup. Used by the
-  // recovery tool to negotiate parsing compatibility (see ADR-015).
-  const pkgPath = resolve(import.meta.dirname, '..', 'package.json');
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version: string };
-  env.addGlobal('obscura_version', pkg.version);
+  // Build month: "MM/YYYY", local time like build_timestamp.
+  env.addGlobal(
+    'build_month',
+    String(now.getMonth() + 1).padStart(2, '0') +
+      '/' +
+      String(now.getFullYear()),
+  );
+
+  // Obscura version. The plain one is for the generator tag, where the
+  // recovery tool uses it to negotiate parsing compatibility (see ADR-015);
+  // the full one, with the patch level, is for the footer.
+  const obscura = obscuraVersion(resolve(import.meta.dirname, '..'));
+  env.addGlobal('obscura_version', obscura.version);
+  env.addGlobal('obscura_version_full', obscura.full);
 
   // -- Filters --
 
@@ -142,6 +158,23 @@ export function createRenderingEngine(
     );
   });
 
+  // Image description: <img alt="{{ photo | photoalt }}">
+  env.addFilter('photoalt', (photo: unknown) => {
+    if (!photo || typeof photo !== 'object') return '';
+    return photoAlt(photo as Photo);
+  });
+
+  // Split text into user-perceived characters, keeping emoji and combining
+  // marks whole (Nunjucks' `list` splits UTF-16 code units):
+  // {% for ch in word | graphemes %}
+  const graphemeSegmenter = new Intl.Segmenter(undefined, {
+    granularity: 'grapheme',
+  });
+  env.addFilter('graphemes', (str: unknown) => {
+    if (typeof str !== 'string') return [];
+    return Array.from(graphemeSegmenter.segment(str), (s) => s.segment);
+  });
+
   // Extract bare photo slug from namespaced slug: {{ photo.slug | bareslug }}
   env.addFilter('bareslug', (slug: unknown) => {
     if (typeof slug !== 'string') return '';
@@ -178,15 +211,31 @@ export function createRenderingEngine(
   // Truncate text to N characters with ellipsis
   env.addFilter('truncatewords', (str: unknown, count: number) => {
     if (typeof str !== 'string') return '';
-    const words = str.split(/\s+/);
-    if (words.length <= count) return str;
-    return words.slice(0, count).join(' ') + '…';
+    return truncateWords(str, count);
   });
 
   // Mark string as safe (no auto-escaping)
   env.addFilter('safe_html', (str: unknown) => {
     if (typeof str !== 'string') return '';
     return new nunjucks.runtime.SafeString(str);
+  });
+
+  // JSON for a <script> element (JSON-LD): {{ caption | jsonscript }}.
+  // JSON.stringify alone lets "</script>" close the element; escaping <, >
+  // and & (and the line separators JSON allows but JavaScript doesn't) as
+  // \uXXXX keeps the same JSON value and the text inside the script.
+  env.addFilter('jsonscript', (value: unknown) => {
+    // JSON.stringify returns undefined for a function, despite its type
+    const encoded: unknown = JSON.stringify(value ?? null);
+    const json = typeof encoded === 'string' ? encoded : 'null';
+    return new nunjucks.runtime.SafeString(
+      json
+        .replace(/</gu, '\\u003c')
+        .replace(/>/gu, '\\u003e')
+        .replace(/&/gu, '\\u0026')
+        .replace(/\u2028/gu, '\\u2028')
+        .replace(/\u2029/gu, '\\u2029'),
+    );
   });
 
   // License label: {{ "CC-BY-4.0" | licenselabel }} → "CC BY 4.0"
@@ -253,7 +302,8 @@ export function selectHeroImage(
   // Configured hero image: look up by "gallery-slug/photo-slug"
   if (heroImageConfig) {
     const photoIndex = buildPhotoIndex(galleries);
-    const entry = photoIndex.get(heroImageConfig);
+    // Same rules as SlugIndex.resolve: the file name works too (obscura-zvsy)
+    const entry = photoIndex.get(normalizeReference(heroImageConfig));
     if (entry) return entry;
   }
 
@@ -279,11 +329,7 @@ export async function renderHomepage(
   const allPhotos = galleries
     .filter((g) => g.listed)
     .flatMap((g) => g.photos.map((p) => ({ photo: p, gallery: g })))
-    .sort((a, b) => {
-      const dateA = a.photo.metadata.date ?? a.photo.exif.date ?? new Date(0);
-      const dateB = b.photo.metadata.date ?? b.photo.exif.date ?? new Date(0);
-      return dateB.getTime() - dateA.getTime();
-    })
+    .sort(byDateDesc)
     .slice(0, engine.siteConfig.recent_shots_count);
 
   const heroImage = selectHeroImage(
@@ -292,13 +338,7 @@ export async function renderHomepage(
     engine.siteConfig.hero_image,
   );
 
-  const processedContent = homepageContent
-    ? replaceShortcodes(
-        homepageContent,
-        buildPhotoIndex(galleries),
-        engine.siteConfig.base_path,
-      )
-    : undefined;
+  const processedContent = withPhotoCards(engine, homepageContent, galleries);
 
   // Pass a handful of recent posts for the homepage
   const recentPosts = posts.slice(0, 5);
@@ -308,6 +348,7 @@ export async function renderHomepage(
     'homepage.html',
     {
       recent_photos: allPhotos,
+      galleries: galleries.filter((g) => g.listed),
       homepage_content: processedContent,
       hero: heroImage,
       recent_posts: recentPosts,
@@ -325,25 +366,38 @@ export async function renderGalleryIndex(
   distDir: string,
 ): Promise<void> {
   const listed = galleries.filter((g) => g.listed);
+  const content = withPhotoCards(engine, galleryIndexContent, galleries);
   await renderToFile(
     engine,
     'gallery-index.html',
-    { galleries: listed, gallery_index_content: galleryIndexContent },
+    { galleries: listed, gallery_index_content: content },
     distDir,
     'photography/index.html',
   );
 }
 
-/** Render a single gallery page (/photography/<slug>/) */
+/**
+ * Render a single gallery page (/photography/<slug>/). Themes also get
+ * `galleries`: the listed galleries in their order, as on the gallery index,
+ * e.g. to link the previous and next gallery.
+ */
 export async function renderGalleryPage(
   engine: RenderingEngine,
   gallery: Gallery,
+  galleries: readonly Gallery[],
   distDir: string,
 ): Promise<void> {
+  const renderedContent = withPhotoCards(
+    engine,
+    gallery.renderedContent,
+    galleries,
+  );
+  const galleryWithCards =
+    renderedContent === undefined ? gallery : { ...gallery, renderedContent };
   await renderToFile(
     engine,
     'gallery.html',
-    { gallery },
+    { gallery: galleryWithCards, galleries: galleries.filter((g) => g.listed) },
     distDir,
     `photography/${gallery.slug}/index.html`,
   );
@@ -366,16 +420,27 @@ export async function renderPhotoPage(
   );
 }
 
-/** Render the blog index (/blog/) */
+/**
+ * Render the blog index (/blog/). Themes also get `post_photos`: each post's
+ * first embedded photo (the one used as its og:image), or null, by slug.
+ */
 export async function renderBlogIndex(
   engine: RenderingEngine,
   posts: readonly BlogPost[],
+  galleries: readonly Gallery[],
   distDir: string,
 ): Promise<void> {
+  const photoIndex = buildPhotoIndex(galleries);
+  const postPhotos: Record<string, Photo | null> = {};
+  for (const post of posts) {
+    const firstRef = post.referencedPhotos[0];
+    postPhotos[post.slug] =
+      (firstRef ? photoIndex.get(firstRef)?.photo : undefined) ?? null;
+  }
   await renderToFile(
     engine,
     'blog-index.html',
-    { posts },
+    { posts, post_photos: postPhotos },
     distDir,
     'blog/index.html',
   );
@@ -522,6 +587,8 @@ export async function renderSitemap(
     engine,
     'sitemap.xml',
     {
+      // Every gallery: the templates list only listed galleries' pages, and
+      // gallery.photos leaves hidden photos out (obscura-cgf1)
       galleries,
       posts,
       pages,
@@ -558,11 +625,20 @@ export async function renderAll(
   } = context;
 
   // Resolve navigation and inject as global template variable
-  const navItems: readonly ResolvedNavItem[] = resolveNavigation(
-    siteConfig,
-    pages,
-  );
+  const navItems = resolveNavigation(siteConfig, pages);
   engine.env.addGlobal('nav_items', navItems);
+  // Tag pages exist for photo tags only: a theme links a post tag just when
+  // its slug is here
+  engine.env.addGlobal(
+    'tag_page_slugs',
+    tagPages.map((t) => t.slug),
+  );
+  // Neither does every photo tag or location have a page: those only hidden
+  // photos have don't (obscura-cgf1). A theme links them just when listed
+  engine.env.addGlobal(
+    'location_page_slugs',
+    locationPages.map((l) => l.slug),
+  );
 
   // Homepage
   await renderHomepage(engine, galleries, posts, homepageContent, distDir);
@@ -572,19 +648,18 @@ export async function renderAll(
 
   // Individual galleries and photos
   for (const gallery of galleries) {
-    if (gallery.listed) {
-      await renderGalleryPage(engine, gallery, distDir);
-    }
+    // Unlisted galleries get their page too, in no list (obscura-cgf1)
+    await renderGalleryPage(engine, gallery, galleries, distDir);
 
-    for (const photo of gallery.photos) {
-      const postSlugs = getBackLinkSlugs(crossReferences, photo.slug);
+    for (const photo of everyPhoto(gallery)) {
+      const postSlugs = getBackLinks(crossReferences, photo.slug);
       const backLinks = posts.filter((p) => postSlugs.includes(p.slug));
       await renderPhotoPage(engine, photo, gallery, backLinks, distDir);
     }
   }
 
   // Blog
-  await renderBlogIndex(engine, posts, distDir);
+  await renderBlogIndex(engine, posts, galleries, distDir);
   for (const post of posts) {
     await renderBlogPost(engine, post, galleries, distDir);
   }
@@ -624,21 +699,6 @@ export async function renderAll(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getBackLinkSlugs(
-  crossReferences: CrossReferenceGraph,
-  photoSlug: string,
-): readonly string[] {
-  return crossReferences.photoToPostSlugs.get(photoSlug) ?? [];
-}
-
-/**
- * Extract the bare photo slug from a namespaced slug (gallery/photo → photo).
- */
-function bareSlug(namespacedSlug: string): string {
-  const parts = namespacedSlug.split('/');
-  return parts.length > 1 ? parts.slice(1).join('/') : namespacedSlug;
-}
-
 /**
  * Build a lookup map from photo slug (both namespaced and bare) to photo + gallery.
  */
@@ -647,7 +707,7 @@ function buildPhotoIndex(
 ): Map<string, { photo: Photo; gallery: Gallery }> {
   const index = new Map<string, { photo: Photo; gallery: Gallery }>();
   for (const gallery of galleries) {
-    for (const photo of gallery.photos) {
+    for (const photo of everyPhoto(gallery)) {
       index.set(photo.slug, { photo, gallery });
       // Also index by bare slug for shortcode matching
       const bare = bareSlug(photo.slug);
@@ -669,8 +729,42 @@ function buildPhotoIndex(
   return index;
 }
 
+/** Undo the escaping Markdown applies to text: `&`, `<`, `>`, quotes. */
+function unescapeHtml(text: string): string {
+  return text.replace(
+    /&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/giu,
+    (entity, hex?: string, dec?: string, name?: string) => {
+      if (hex !== undefined) return String.fromCodePoint(parseInt(hex, 16));
+      if (dec !== undefined) return String.fromCodePoint(Number(dec));
+      const named: Record<string, string> = {
+        amp: '&',
+        lt: '<',
+        gt: '>',
+        quot: '"',
+        apos: "'",
+      };
+      return named[(name ?? '').toLowerCase()] ?? entity;
+    },
+  );
+}
+
+/** An optional text (homepage, galleries) with its shortcodes as photo cards. */
+function withPhotoCards(
+  engine: RenderingEngine,
+  html: string | undefined,
+  galleries: readonly Gallery[],
+): string | undefined {
+  if (!html) return undefined;
+  return replaceShortcodes(
+    html,
+    buildPhotoIndex(galleries),
+    engine.siteConfig.base_path,
+  );
+}
+
 /**
  * Replace {{< photo "slug" >}} shortcodes in rendered HTML with photo cards.
+ * The loaders in markdown.ts have checked that every photo exists.
  */
 function replaceShortcodes(
   html: string,
@@ -681,15 +775,18 @@ function replaceShortcodes(
   const parts = html.split(
     /(<pre[\s>][\s\S]*?<\/pre>|<code[\s>][\s\S]*?<\/code>)/g,
   );
+  // The name may contain characters Markdown escapes ("Black & White.jpg"
+  // arrives as "Black &#x26; White.jpg"), so match up to the closing quote
   const shortcodeRe =
-    /(?:<p>)?\{\{(?:&lt;|&#x3C;)\s*photo\s+(?:&quot;|&#x22;|")([^"&]+)(?:&quot;|&#x22;|")\s*(?:&gt;|&#x3E;|>)\}\}(?:<\/p>)?/g;
+    /(?:<p>)?\{\{(?:&lt;|&#x3C;)\s*photo\s+(?:&quot;|&#x22;|")((?:(?!&quot;|&#x22;|").)+?)(?:&quot;|&#x22;|")\s*(?:&gt;|&#x3E;|>)\}\}(?:<\/p>)?/g;
 
   const result = parts.map((part, i) => {
     // Odd-indexed parts are <pre>/<code> blocks — leave them alone
     if (i % 2 === 1) return part;
-    return part.replace(shortcodeRe, (_match, slug: string) => {
-      const entry = photoIndex.get(slug);
-      if (!entry) return `<!-- photo not found: ${slug} -->`;
+    return part.replace(shortcodeRe, (_match, escaped: string) => {
+      const slug = unescapeHtml(escaped);
+      const entry = photoIndex.get(normalizeReference(slug));
+      if (!entry) return `<!-- photo not found: ${escaped} -->`;
       return renderPhotoCard(entry.photo, entry.gallery, basePath);
     });
   });
@@ -708,7 +805,7 @@ function renderPhotoCard(
   const best = bestVariant(photo.variants, 800);
   if (!best) return '';
 
-  const alt = escapeAttr(photo.metadata.title || bareSlug(photo.slug));
+  const alt = escapeAttr(photoAlt(photo));
   const href = encodeUrlPath(
     `${basePath}/photography/${gallery.slug}/${bareSlug(photo.slug)}/`,
   );
@@ -721,7 +818,7 @@ function renderPhotoCard(
     '<div class="photo-card">',
     `  <a href="${href}">`,
     '    <div class="photo-card__image">',
-    `      <img src="${encodeUrlPath(`${basePath}${best.path}`)}" srcset="${prefixedSrcset(photo.variants, basePath)}" sizes="(max-width: 57rem) 100vw, 57rem" alt="${alt}" loading="lazy" decoding="async">`,
+    `      <img src="${encodeUrlPath(`${basePath}${best.path}`)}" ${sizeAttributes(best)} srcset="${prefixedSrcset(photo.variants, basePath)}" sizes="(max-width: 57rem) 100vw, 57rem" alt="${alt}" loading="lazy" decoding="async">`,
     '    </div>',
     '    <div class="photo-card__info">',
     title

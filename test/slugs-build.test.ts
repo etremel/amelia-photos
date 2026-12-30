@@ -14,6 +14,7 @@ import {
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { build } from '../src/build.js';
+import { renderMessage } from '../src/messages.js';
 
 // End-to-end check of ADR-019 slugs: transliteration, non-Latin URLs,
 // slug-named image files (issue #4), and old slugs kept as aliases.
@@ -55,6 +56,26 @@ beforeAll(async () => {
     resolve(siteDir, 'site', 'content', 'posts', 'old-slug.md'),
     '---\ntitle: Old Slug\ndate: 2024-07-02\ntags: []\n---\n\n{{< photo "test-gallery/kln-dom-2024" >}}\n',
   );
+  // A post that writes the photo's file name instead of its slug (obscura-zvsy),
+  // also one with "&", which Markdown escapes in the HTML
+  await cp(
+    resolve(gallery, 'test-photo.jpg'),
+    resolve(gallery, 'Black & White.jpg'),
+  );
+  await writeFile(
+    resolve(siteDir, 'site', 'content', 'posts', 'file-name.md'),
+    '---\ntitle: File Name\ndate: 2024-07-03\ntags: []\n---\n\n{{< photo "test-gallery/Köln Dom, 2024.jpg" >}}\n\n{{< photo "Black & White.jpg" >}}\n',
+  );
+  // The gallery texts, the homepage text and a page embed photos too (obscura-xrzq)
+  const card = 'Text.\n\n{{< photo "test-gallery/test-photo" >}}\n';
+  await writeFile(resolve(gallery, 'index.md'), card);
+  await writeFile(resolve(gallery, '..', 'index.md'), card);
+  const pages = resolve(siteDir, 'site', 'content', 'pages');
+  await writeFile(resolve(pages, 'index.md'), card);
+  await writeFile(
+    resolve(pages, 'shots.md'),
+    `---\ntitle: Shots\n---\n\n${card}`,
+  );
   await appendFile(
     resolve(siteDir, 'site', 'config', 'site.yaml'),
     'hero_image: test-gallery/kln-dom-2024\n',
@@ -62,7 +83,7 @@ beforeAll(async () => {
 
   const result = await build(siteDir);
   expect(result.success).toBe(true);
-  warnings = result.warnings;
+  warnings = result.messages.map(renderMessage);
   dist = resolve(siteDir, 'dist');
 }, 60_000);
 
@@ -137,6 +158,32 @@ describe('build with non-ASCII names', () => {
         '"test-gallery/kln-dom-2024" is outdated — use "test-gallery/koeln-dom-2024"',
       ),
     );
+  });
+
+  it('resolves a photo written as its file name in a blog post', async () => {
+    const post = await html('blog', 'file-name', 'index.html');
+    expect(post).toContain('class="photo-card"');
+    expect(post).toContain('/photography/test-gallery/koeln-dom-2024/');
+    expect(post).not.toContain('photo not found');
+  });
+
+  it('resolves a file name with "&" in a blog post', async () => {
+    const post = await html('blog', 'file-name', 'index.html');
+    expect(post).toContain('/photography/test-gallery/black-white/');
+    expect(post).not.toContain('{{');
+  });
+
+  it.each([
+    ['a gallery', 'photography/test-gallery/index.html'],
+    ['the gallery overview', 'photography/index.html'],
+    ['the homepage', 'index.html'],
+    ['a page', 'shots/index.html'],
+  ])('shows a photo card in the text of %s', async (_, path) => {
+    const page = await html(path);
+    expect(page).toMatch(
+      /<div class="photo-card">\s*<a href="\/photography\/test-gallery\/test-photo\/">/u,
+    );
+    expect(page).not.toContain('{{');
   });
 
   it('resolves the old slug in hero_image', async () => {

@@ -1,8 +1,10 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { resolve, basename } from 'node:path';
 import sharp from 'sharp';
-import type { ImageConfig, ImageVariant, Photo } from './types.js';
+import { UnreadablePhotoError } from './image-validation.js';
+import type { ImageConfig, ImageVariant } from './types.js';
 import { slugifyFilename } from './slugs.js';
+import type { Message } from './messages.js';
 
 const THUMBNAIL_WIDTH = 400;
 
@@ -93,11 +95,39 @@ export interface ProcessPhotoResult {
   readonly thumbnailPath: string;
 }
 
+/** Throws an UnreadablePhotoError for a photo that can't be decoded. */
 export async function processPhoto(
   sourcePath: string,
   gallerySlug: string,
   distDir: string,
   config: ImageConfig,
+  onWarning: (message: Message) => void = () => undefined,
+): Promise<ProcessPhotoResult> {
+  try {
+    return await writeImages(
+      sourcePath,
+      gallerySlug,
+      distDir,
+      config,
+      onWarning,
+    );
+  } catch (error: unknown) {
+    // Is it the photo, or something else, such as a full disk?
+    try {
+      await sharp(sourcePath).stats();
+    } catch (cause: unknown) {
+      throw new UnreadablePhotoError(sourcePath, cause);
+    }
+    throw error;
+  }
+}
+
+async function writeImages(
+  sourcePath: string,
+  gallerySlug: string,
+  distDir: string,
+  config: ImageConfig,
+  onWarning: (message: Message) => void,
 ): Promise<ProcessPhotoResult> {
   const outDir = outputDir(distDir, gallerySlug);
   await ensureDir(outDir);
@@ -143,11 +173,13 @@ export async function processPhoto(
     variants.length > 0 ? Math.max(...variants.map((v) => v.width)) : 0;
 
   if (maxGeneratedWidth === 0 && effectiveWidth > 0) {
-    console.warn(
-      `Warning: ${basename(sourcePath)} is only ${String(sourceWidth)}x${String(sourceHeight)}, ` +
-        `smaller than the smallest breakpoint (${String(Math.min(...config.breakpoints))}px). ` +
-        `It will be served at its native size.`,
-    );
+    onWarning({
+      kind: 'warning',
+      text:
+        `${basename(sourcePath)} is only ${String(sourceWidth)}x${String(sourceHeight)}, ` +
+        `smaller than the smallest breakpoint (${String(Math.min(...config.breakpoints))}px).`,
+      details: ['It will be served at its native size.'],
+    });
   }
 
   if (effectiveWidth > maxGeneratedWidth) {
@@ -174,31 +206,4 @@ export async function processPhoto(
     .toFile(thumbPath);
 
   return { variants, thumbnailPath: thumbnailWebPath };
-}
-
-export async function processAllPhotos(
-  galleries: readonly Photo[][],
-  gallerySlugs: readonly string[],
-  distDir: string,
-  config: ImageConfig,
-): Promise<Map<string, ProcessPhotoResult>> {
-  const results = new Map<string, ProcessPhotoResult>();
-
-  for (let i = 0; i < galleries.length; i++) {
-    const photos = galleries[i];
-    const gallerySlug = gallerySlugs[i];
-    if (!photos || !gallerySlug) continue;
-
-    for (const photo of photos) {
-      const result = await processPhoto(
-        photo.sourcePath,
-        gallerySlug,
-        distDir,
-        config,
-      );
-      results.set(photo.slug, result);
-    }
-  }
-
-  return results;
 }

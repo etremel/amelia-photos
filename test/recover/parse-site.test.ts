@@ -7,6 +7,88 @@ const fixture = (name: string): string =>
   readFileSync(resolve(import.meta.dirname, 'fixtures', name), 'utf-8');
 
 describe('parseHomepage', () => {
+  it('recognises a link to obscura.md', () => {
+    const html =
+      '<html><head><title>T</title>' +
+      '<meta property="og:url" content="https://example.com/"></head>' +
+      '<body><footer>' +
+      '<ul class="social-links"><li>' +
+      '<a class="social-links__link" href="https://obscura.md/imprint/">obscura</a>' +
+      '<a class="social-links__link" href="https://www.obscura.md/">obscura</a>' +
+      '</li></ul></footer></body></html>';
+    expect(parseHomepage(html, 'editorial').value.social_links).toEqual([
+      { platform: 'obscura', url: 'https://obscura.md/imprint/' },
+      { platform: 'obscura', url: 'https://www.obscura.md/' },
+    ]);
+  });
+
+  it('takes the platform from the link label, for servers of its own', () => {
+    // Bluesky, Mastodon and Pixelfed run on many servers: the domain alone
+    // doesn't say which platform a link is (obscura-9327)
+    const html =
+      '<html><head><title>T</title>' +
+      '<meta property="og:url" content="https://example.com/"></head>' +
+      '<body><footer><ul class="social-links">' +
+      '<li><a class="social-links__link" href="https://mu.social/profile/me" aria-label="bluesky"></a></li>' +
+      '<li><a class="social-links__link" href="https://norden.social/@me" aria-label="mastodon"></a></li>' +
+      '<li><a class="social-links__link" href="https://streetphotography.social/me" aria-label="pixelfed"></a></li>' +
+      '<li><a class="social-links__link" href="https://obscura.md" aria-label="Made with Obscura"></a></li>' +
+      '</ul></footer></body></html>';
+    const result = parseHomepage(html, 'kiezkicker');
+    expect(result.value.social_links).toEqual([
+      { platform: 'bluesky', url: 'https://mu.social/profile/me' },
+      { platform: 'mastodon', url: 'https://norden.social/@me' },
+      { platform: 'pixelfed', url: 'https://streetphotography.social/me' },
+      { platform: 'obscura', url: 'https://obscura.md' },
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('reports a social link it cannot place instead of dropping it silently', () => {
+    const html =
+      '<html><head><title>T</title>' +
+      '<meta property="og:url" content="https://example.com/"></head>' +
+      '<body><footer><ul class="social-links">' +
+      '<li><a class="social-links__link" href="https://example.org/me"></a></li>' +
+      '</ul></footer></body></html>';
+    const result = parseHomepage(html, 'editorial');
+    expect(result.value.social_links).toEqual([]);
+    expect(result.warnings).toContainEqual({
+      category: 'site',
+      subject: 'https://example.org/me',
+      message:
+        'social link skipped: its platform is unknown; add it to social_links in site.yaml by hand',
+    });
+  });
+
+  it('reads the default photographer from the generator tag before the visible credit', () => {
+    const page = (attr: string): string =>
+      '<html><head><title>T</title>' +
+      `<meta name="generator" content="Obscura x"${attr}>` +
+      '<meta property="og:url" content="https://example.com/"></head>' +
+      '<body><footer><span class="site-credit">Photography by Credit</span></footer></body></html>';
+    expect(
+      parseHomepage(page(' data-default-photographer="Jane Roe"'), 'editorial')
+        .value.default_photographer,
+    ).toBe('Jane Roe');
+    expect(
+      parseHomepage(page(''), 'newspaper').value.default_photographer,
+    ).toBe('Credit');
+  });
+
+  it('reads the default gallery layout from the photo grid', () => {
+    const html =
+      '<html><head><title>T</title>' +
+      '<meta property="og:url" content="https://example.com/"></head>' +
+      '<body><div class="gallery-grid" data-default-layout="grid"></div></body></html>';
+    expect(parseHomepage(html, 'editorial').value.gallery_default_layout).toBe(
+      'grid',
+    );
+    expect(
+      parseHomepage(fixture('homepage-bare.html'), 'editorial').value,
+    ).not.toHaveProperty('gallery_default_layout');
+  });
+
   it('extracts full site config from a rich homepage', () => {
     const html = fixture('homepage-full.html');
     const result = parseHomepage(html, 'editorial');
@@ -58,6 +140,17 @@ describe('parseHomepage', () => {
       { label: 'Blog', url: 'blog' },
       { label: 'About', url: '/about/' },
     ]);
+  });
+
+  it('keeps mail and phone links in the menu (obscura-06x4)', () => {
+    const html = fixture('homepage-full.html').replace(
+      '</nav>',
+      '<a href="mailto:me@example.com">Mail</a></nav>',
+    );
+    expect(parseHomepage(html, 'editorial').value.navigation).toContainEqual({
+      label: 'Mail',
+      url: 'mailto:me@example.com',
+    });
   });
 
   it('omits navigation when upstream uses the exact default menu', () => {

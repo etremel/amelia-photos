@@ -1,5 +1,392 @@
 # Changelog
 
+## 0.6.1 — 2026-12-29
+
+Masonry galleries no longer jump while photos load: a fix each for Kiezkicker and Editorial.
+
+### Upgrading from 0.6.0
+
+- No new dependencies and no clean build needed: pull, `npm install`, then `npm run build`. Checked on a real site with 319 photos, in all three themes: images and your content are not touched. Apart from the build time and the version number, Editorial's pages change (thumbnail sizes and layout script), and one script in Kiezkicker. Newspaper stays the same.
+- Using a copy of Editorial or Kiezkicker in `site/themes/`? It doesn't get these fixes by itself: see [For theme authors](#for-theme-authors).
+
+### Fixes
+
+- **Kiezkicker:** the page no longer jumps while you scroll through a masonry gallery in Firefox or Safari. This came with 0.5.0: each photo that loaded made the script rearrange the whole gallery for a moment.
+- **Editorial:** on slow connections, masonry thumbnails no longer change places while photos load. Their size is now known from the start, also on the homepage, tag and location pages.
+
+### For theme authors
+
+To take the fixes over into a copy of a built-in theme:
+
+- **Kiezkicker:** `assets/js/gallery-layout.js`
+- **Editorial:** the layout script in `templates/base.html`, and the `width` and `height` of the thumbnails in `gallery.html`, `homepage.html`, `tag.html` and `location.html`. Take over both: the new script needs the sizes.
+
+### Known issue: `npm audit`
+
+Unchanged since 0.4.0: `npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`, used only by `npm run recover`. Building your site is not affected. The fixed `domutils` doesn't work with the latest `cheerio` (1.2.0), so Obscura will update when `cheerio` does.
+
+## 0.6.0 — 2026-12-28
+
+Better guardrails: typos, broken files and dead menu links no longer pass silently, a failed build keeps your last good site, and `init` and `recover` never overwrite an existing one. Plus galleries you can hide in the sidecar editor, and error messages that name the file and say what to do.
+
+### Upgrading from 0.5.0
+
+- No new dependencies and no clean build needed: pull, `npm install`, then `npm run validate` and `npm run build`. Checked on a real site with 319 photos, in all three themes: apart from the build time and the version number, only the theme's `style.css` changed. Images are taken from the cache, and your content is not touched.
+- **A site that built until now can stop with an error**, if it contains a mistake that used to pass silently. `npm run validate` finds both of these:
+  - a sidecar that can't be read, for example because of a colon in a title without quotes
+  - a photo shortcode for a photo that doesn't exist, or whose name exists in several galleries, in a page, the homepage text or a gallery text. Until now, only posts were checked.
+- **`npm run validate` is stricter:** it now also fails on a menu link to a missing page, and on photo files that aren't images. The build already did.
+- New warnings may show up on the first build: see [Better guardrails](#better-guardrails).
+- `npm run recover` no longer accepts `--force`. Move `site/` away, or recover into another folder.
+- The page count is two lower than before, because `feed.xml` and `sitemap.xml` no longer count as pages.
+- Using a custom theme? See [For theme authors](#for-theme-authors).
+
+### Better guardrails
+
+**Problems no longer pass silently.** The build, `npm run dev` and `npm run validate` now warn about:
+
+- **Typos in `site.yaml` and `galleries.yaml`:** misspelled settings, unknown values, and menu entries or social links with something missing
+
+  ```
+  ⚠ site/config/site.yaml: unknown setting "recent_shot_count" has no effect.
+    Did you mean "recent_shots_count"?
+  ```
+
+- **A `hero_image`** that no photo has, or that fits several
+- **Menu entries** that lead to neither a section nor a page
+- **Sidecars without a photo**, usually left behind when a photo was renamed
+- **File names of posts and pages** that make awkward or broken addresses, such as `Mein Post.md`, with a better one suggested
+- **Pages named like a section**, such as `blog.md`, which replace its overview
+
+A sidecar that can't be read now stops the build. Until now it was treated as if it weren't there: the photo lost its title, tags and license, and a photo hidden with `listed: false` became visible.
+
+**Your site and files are safer.**
+
+- **A failed build keeps the last good site** in `dist/`, so deploying by mistake doesn't take your site offline. There are two exceptions: an error inside a theme's template, and, with `--clean`, a photo that can't be processed. See [`npm run build`](docs/cli.md#npm-run-build).
+- **`npm run init` stops** when `site/` already has something in it. Until now it checked only for `site.yaml`, and could overwrite your other files.
+- **`npm run recover` never overwrites** an existing site, and refuses options it doesn't know.
+- **New setting `allow_config_edits`:** `false` keeps Obscura's tools from changing anything in `site/config/`. See [Protecting Your Configuration](docs/configuration.md#protecting-your-configuration).
+
+### Sidecar editor
+
+- **Hide and show whole galleries:** press **h** in the list of galleries at the start. The editor changes only the gallery's `listed` line in `galleries.yaml`, and makes a backup before the first change. The step-by-step editor has *Hide or show a gallery…*. See [Unlisting galleries](docs/sidecar-editor.md#unlisting-galleries).
+- **A clearer list of galleries:** unlisted ones are dimmed and marked `⊘`, hidden photos are counted, and the columns line up, also in narrow windows.
+- **Warnings about your configuration** show below the editor when it starts.
+
+### Messages
+
+- **Errors name the file**, with a path from your project folder, and for YAML mistakes in `site.yaml`, `galleries.yaml`, sidecars, posts and pages also the line. A damaged or half-copied photo is named too:
+
+  ```
+  ✗ Build failed: Can't read photo site/content/photos/street/half.jpg.
+    Reason: VipsJpeg: premature end of JPEG image
+    The file may be damaged or only partly copied. Export or copy it again, or take it out of the folder.
+  ```
+
+- **Colours:** in a terminal, errors are bold and red, warnings bold and yellow, and the line that says a build or validation went well is green. Files, pipes and `NO_COLOR` get plain text.
+
+### Also new
+
+- **Photo shortcodes work in gallery texts**, the `index.md` of a gallery or of the gallery overview. Until now they appeared there as plain text.
+- **`mailto:` and `tel:` links** work in the menu.
+
+### Fixes
+
+- **`npm run dev`** rebuilds once more when files change during a rebuild. Until now it missed them.
+- **Recovery** keeps the description of a gallery that also has an `index.md`, always lists the settings it can't restore, and says what its page count means.
+- **`.gitignore`** also covers original photos with upper-case extensions (`IMG_1234.JPG`) on Linux.
+
+### Documentation
+
+[Configuration](docs/configuration.md) and [Updating](docs/updating.md) are pages of their own now. New: the [order of photos](docs/content-model.md#photo-order), [GPS data](docs/content-model.md#location-data-gps) and a [template reference](docs/theming.md#template-reference).
+
+### For theme authors
+
+- Gallery texts can now contain photo cards (`.photo-card`). If your theme is a copy of a built-in one, take over the new rules for them from its `style.css`: in Editorial and Kiezkicker for `.gallery-content` and `.gallery-index-content`, in Newspaper for `.np-prose`.
+- Recovery reads a gallery's description from `og:description` when the gallery has its own text. Keep that tag in `gallery.html`.
+- `gallery.layout` is now `grid`, `masonry` or not set. An unknown value from `galleries.yaml` no longer reaches the template.
+
+### Known issue: `npm audit`
+
+Unchanged since 0.4.0: `npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`, used only by `npm run recover`. Building your site is not affected. The fixed `domutils` doesn't work with the latest `cheerio` (1.2.0), so Obscura will update when `cheerio` does.
+
+## 0.5.0 — 2026-12-28
+
+Hide single photos, by hand or with the sidecar editor, and give unlisted galleries a page of their own. Plus warnings when photo folders and `galleries.yaml` don't match, build output that follows one style throughout, and fixes for recovery, tablets and `npm run dev`.
+
+### Upgrading from 0.4.2
+
+- No new dependencies and no clean build needed: pull, `npm install`, then `npm run build`. Images are taken from the cache, and your sidecar files are not changed. Checked on a real site with 319 photos: apart from the build time, only the theme's CSS and gallery script changed, plus one new page for its unlisted gallery.
+- **An unlisted gallery (`listed: false` in `galleries.yaml`) now gets its own page** at `/photography/<slug>/`. It isn't on the gallery overview or in the sitemap, and nothing links to it, but like the photo pages it is public. As in 0.4.2, its photos are on tag and location pages and in the sitemap, but not among the homepage's recent shots.
+- **Only `listed: false` unlists or hides.** Any other value (`"false"` in quotes, `no`, `0`, an empty `listed:`) now makes the build and `npm run validate` warn, and the gallery or photo stays listed. Until now, `listed: 0` in `galleries.yaml` unlisted a gallery without a warning.
+- New warnings may show up on the first build: photo folders without an entry in `galleries.yaml`, entries without a folder, and names that differ only in case.
+- Using a custom theme? See "For theme authors" below.
+
+### Hidden photos
+
+Write `listed: false` in a photo's sidecar to keep it out of every list: its gallery's grid, cover and count, tag and location pages, the homepage's recent shots, "Picture N of M" and the sitemap. Its page is still built at the usual address, and shortcodes and `hero_image` still find it. Hidden isn't private: the page is public for anyone with the link.
+
+A tag or location that only hidden photos have gets no page, and on photo pages it is shown without a link. All three themes style such tags in their own way.
+
+[Unlisted Galleries and Hidden Photos](docs/content-model.md#unlisted-galleries-and-hidden-photos) compares both in a table.
+
+### Sidecar editor
+
+- **Hide and show photos:** a new Listed field under License (Space, ← or → switch), and **h** in the photo list for several photos in a row. Hidden photos are dimmed and marked `⊘`, and the new filter *hidden photos* (or `--filter hidden`) shows all of them. The step-by-step editor has *Hide photo* / *Show photo*. See [Hidden photos](docs/sidecar-editor.md#hidden-photos).
+- **PgUp / PgDn inside a field** go to the same field of the previous / next photo, saving the one you leave.
+- **A wider photo list** in wide windows: a third of the width, up to 44 characters. At 80 characters it stays as it was.
+
+### Photo folders and `galleries.yaml`
+
+A gallery needs a folder under `site/content/photos/` and an entry in `galleries.yaml`. When they don't line up, the build and `npm run validate` now say so and carry on:
+
+```
+⚠ Folder site/content/photos/berlin/ has 12 photos but no gallery configuration.
+  Add an entry to site/config/galleries.yaml (slug: berlin) for the gallery to build.
+```
+
+The same goes for an entry without a folder, and for a folder whose name differs from its slug only in case, which works on macOS and Windows but builds an empty gallery on Linux.
+
+### Build output
+
+- Every message has a symbol: `⚠` warning, `ℹ` notice, `→` status, `✗` error. A warning says what to do on an indented second line and stands apart from the rest. `npm run build`, `npm run dev`, `npm run validate`, `npm run sidecar -- --build` and `npm run recover` all print this way.
+- `npm run dev` shows the same warnings as the build, on the first build and on every rebuild.
+- `npm run validate` lists EXIF problems with paths from your project folder.
+
+### Recovery
+
+- Restores hidden photos with `listed: false`, as long as a photo shortcode shows them or they are the `hero_image`. An ordinary link isn't enough. Others can't be found, and the report says so.
+- Restores unlisted galleries from their own page, with title, description and text. For sites built before 0.5.0 it falls back to a title made from the slug.
+- Recognises Mastodon, Bluesky and Pixelfed links on any server, not only on a few known domains, and restores the gallery overview's own text (`site/content/photos/index.md`).
+
+### Starter site
+
+`npm run init` copies a `site.yaml` and `galleries.yaml` that explain every setting in comments, including when to put quotes around titles. The `hero_image` example now points to a photo that exists.
+
+### Fixes
+
+- **Tablets:** in Editorial and Kiezkicker, the photo page's info card sits under the title and caption on tablets in portrait, instead of squeezing into a narrow column beside the photo.
+- **Kiezkicker:** a masonry gallery follows the new number of columns after you rotate a tablet, without a reload.
+- **`npm run dev`** stops right away with a clear message when its port is taken, for example by another `npm run dev`, instead of building and then crashing.
+
+### For theme authors
+
+- `gallery.photos` holds only the photos a gallery shows, so lists built from it leave hidden photos out without changes. Hidden photos are in `gallery.hiddenPhotos`, and on a hidden photo's page `photo.metadata.listed` is `false`.
+- `gallery.html` is now also rendered for unlisted galleries. `galleries` still holds only the listed ones, so an unlisted gallery has no position in it: a template that looks up the current gallery there (as Newspaper does for its page numbers and previous/next) must handle finding none.
+- New template variable `location_page_slugs`, next to `tag_page_slugs`: link a tag or location only when its page exists.
+- Two new recovery hooks: `data-listed="false"` on `.photo-detail` of a hidden photo's page, and the class `gallery-index-content` around the gallery overview's own text. The theme contract checks both. See [Theming](docs/theming.md).
+
+### Dependencies
+
+- Minor updates within the existing version ranges: `@clack/prompts` 1.9.1 and `nunjucks` 3.2.5.
+
+### Known issue: `npm audit`
+
+Unchanged since 0.4.0: `npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`, used only by `npm run recover`. Building your site is not affected. A fixed `domutils` exists now, but it doesn't work with the `cheerio` release out today (tested: recovery fails), so Obscura will update when `cheerio` does.
+
+## 0.4.2 — 2026-12-26
+
+A richer example site, a "made with Obscura" social link, and fixes that make the first build and your posts less fussy: EXIF warnings respect your sidecars, shortcodes take file names, and odd sidecar values no longer break the build.
+
+### Upgrading from 0.4.1
+
+- No new dependencies and no clean build needed: pull, `npm install`, then `npm run build`. Images are taken from the cache, and your sidecar files are not changed.
+- The number of photos with incomplete EXIF data may change. Photos whose sidecar fills in the missing camera, lens or date are no longer counted; a placeholder date in the file (`0000:00:00`, 1970-01-01) now counts as missing.
+- `photographer: " "` (only spaces) in a sidecar no longer hides the default photographer. To hide the photographer, leave it out of `photo_display_fields` and `lightbox_display_fields`.
+
+### EXIF warnings respect your sidecars
+
+The build tip "fill in the missing fields in the corresponding sidecar YAML files" now works: a photo is listed only when camera, lens or date is missing from both the file and its sidecar. Typical case: fixed-lens cameras that write no lens into their files, with `lens:` filled in the sidecar. `npm run validate` follows the same rule. See [CLI](docs/cli.md).
+
+### Shortcodes take file names
+
+A photo shortcode no longer needs the photo's slug. The file name as it is in your folder works too, in any case and with or without the extension:
+
+```
+{{< photo "usa/LIMG_8634.jpg" >}}   same photo as   {{< photo "usa/limg-8634" >}}
+```
+
+The same goes for `hero_image` in `site.yaml`. A photo that doesn't exist, or a bare name found in two galleries, still fails the build. See [Photo shortcode](docs/content-model.md#photo-shortcode).
+
+### "Made with Obscura" social link
+
+New social link platform `obscura`, shown with the Obscura mark in all three themes. It is a credit, not your profile: it has no `rel="me"`, and screen readers announce it as "Made with Obscura".
+
+```yaml
+social_links:
+  - platform: obscura
+    url: https://obscura.md
+```
+
+`npm run recover` recognises links to obscura.md and restores them as this platform. See [Social links](docs/content-model.md#site-configuration--social-links).
+
+### A richer example site
+
+`npm run init` now starts you off with more to look at: a second gallery (`usa`, eight photos), captions for every photo, three short posts, and links to Obscura on GitHub and [obscura.md](https://obscura.md) in the footer. A fresh `npm run init && npm run build` shows no warnings. The example photos are all rights reserved: see [PHOTOS-LICENSE.md](examples/default-site/PHOTOS-LICENSE.md).
+
+### Fixes
+
+- A number for `camera` or `lens` in a sidecar (`lens: 50`) no longer crashes the build; it is shown as written, like titles and tags. The same goes for `shutter_speed` and `license`. Values of only spaces count as empty.
+- Shortcodes with names that Markdown escapes (`Black & White.jpg`) render their photo card.
+
+### For theme authors
+
+- Social links can now have the platform `obscura`. A theme that overrides `partials/social-icons.html` needs an icon for it, or shows an empty link. The built-in themes leave `rel="me"` off this link.
+
+### Dependencies
+
+- Minor updates within the existing version ranges, among them `yaml` 2.9, `prettier` 3.10 and `@clack/prompts` 1.9.
+
+### Known issue: `npm audit`
+
+Unchanged since 0.4.0: `npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`, used only by `npm run recover`. Building your site is not affected. Obscura will update as soon as the upstream fix is released.
+
+## 0.4.1 — 2026-12-26
+
+**Obscura has a homepage: [obscura.md](https://obscura.md).** What Obscura is, how to get started and what it can do, all in one place.
+
+This release is small: a quieter build, a clear message when dependencies are missing, file names in the sidecar editor, and fixes for the Newspaper and Editorial themes.
+
+### Upgrading from 0.4.0
+
+- No new dependencies and no clean build needed: pull, then `npm run build`. Images are taken from the cache, and your sidecar files are not changed.
+
+### Quieter build output
+
+`npm run build` no longer lists every photo with incomplete EXIF data. One line says how many there are:
+
+```
+⚠ 91 photos with incomplete EXIF data (missing camera, lens or date).
+  List them with: `npm run build -- --with-warnings`.
+```
+
+`npm run build -- --with-warnings` lists them, with what each one lacks. See [CLI](docs/cli.md).
+
+### Missing dependencies
+
+Every npm script now checks first that all dependencies are installed. Forgot `npm install` after an update? Instead of dozens of TypeScript errors, you get one line that names the missing packages and tells you what to do:
+
+```
+✗ Some dependencies are missing (ink, react) — run `npm install` first.
+```
+
+### File names in the sidecar editor
+
+Photos without a title show their file name in the list, and **n** switches the whole list between titles and file names. Handy when many photos share a title such as "Untitled", or to find a particular file. See [File names](docs/sidecar-editor.md#file-names).
+
+### Fixes
+
+- **Newspaper:** on blog posts, wide photos no longer run into the facts column at some window widths.
+- **Newspaper:** tags used only by blog posts no longer link to a tag page that doesn't exist (tag pages are built from photo tags).
+- **Editorial:** pages without a photo grid no longer cause a script error in the browser console.
+
+### For theme authors
+
+- New template global `tag_page_slugs`: the slugs of all tags that have a tag page. Link a post tag only when `(tag | slugifytag) in tag_page_slugs`. See [Theming](docs/theming.md).
+
+### Known issue: `npm audit`
+
+Unchanged since 0.4.0: `npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`, used only by `npm run recover`. Obscura will update as soon as the upstream fix is released.
+
+## 0.4.0 — 2026-12-23
+
+A new sidecar editor: full-screen, with a preview of each photo, autosave and undo, and ways to find what's still missing. Plus live progress for `npm run build` and shorter camera names.
+
+### Upgrading from 0.3.2
+
+- Run `npm ci` (or `npm install`) after pulling: the new editor brings new dependencies (Ink and React, for the terminal only; nothing changes in your site).
+- No clean build needed. A normal `npm run build` is enough: images are taken from the cache, and your sidecar files are not changed.
+- Prefer the old prompt-by-prompt style? `npm run sidecar -- --plain` gives you a step-by-step editor in the same style, now with back and forth, jump and undo.
+
+### New sidecar editor
+
+`npm run sidecar` is now a full-screen editor: a list of your photos on the left; the photo, its EXIF data and all fields on the right. Move freely between photos, forwards and back, and edit any field directly. The new [Sidecar Editor guide](docs/sidecar-editor.md) explains the screen and every key.
+
+- **Real photo previews** in Ghostty, Kitty, iTerm2 and WezTerm, coloured blocks elsewhere (such as Apple's Terminal), always in the right proportions.
+- **Saves as you go**, when you leave a photo, and `u` undoes, as often as you need. Fields can now be cleared, and any tag removed: ← selects it, Backspace removes it.
+- **Suggestions** for location and tags from all your photos, in the spelling they already use, so `berlin` doesn't become a second `Berlin`. Tags are saved lowercase.
+- **Find the work:** the gallery question shows how many photos each gallery has and how many are incomplete; `f` filters the list to incomplete photos or those missing one field, with a count; `s` sorts it by file name, photo date (newest or oldest first) or title; `--gallery` and `--filter` (e.g. `--filter incomplete`) start there directly.
+- **For series:** the previous photo's location comes first, and `p` copies location and tags from the previous photo.
+- **`npm run sidecar -- --build`** builds the site, opens the editor, and rebuilds when you quit if anything changed. One command for a new batch of photos.
+- **Works everywhere:** on small or basic terminals, or with `--plain`, the editor asks one question at a time, but can still go back and forth. Options `--gallery`, `--filter` and `--preview` skip the questions at the start.
+
+### Build progress
+
+In a terminal, `npm run build` now shows each step with its duration and a progress bar while photos are processed, so a long clean build no longer looks stuck. In CI, when piped and with `TERM=dumb`, the output is the same as before.
+
+### Shorter camera names
+
+Some cameras write their maker's company name into EXIF, which gave camera names like "LEICA CAMERA AG LEICA Q2" or "RICOH IMAGING COMPANY, LTD. RICOH GR III". They now read "LEICA Q2" and "RICOH GR III", also for Nikon, Olympus, Pentax and OM System cameras. Only what is shown changes: sidecars, old and new, keep the camera's own text. Lens focal lengths written as "58.0 mm" now read "58 mm". See [Camera and lens names](docs/content-model.md#camera-and-lens-names).
+
+### Known issue: `npm audit`
+
+`npm audit` reports 5 high-severity findings in `domutils`, a dependency of `cheerio`. Only `npm run recover` uses it, to read the HTML of a site you recover (and the test suite, on pages it built itself); building, the dev server and the sidecar editor don't. A crafted page could make `recover` use a lot of CPU or stop with an error. The fix needs new releases of `cheerio-select` and `cheerio`, which are in progress upstream; Obscura will update as soon as they are out.
+
+## 0.3.2 — 2026-12-21
+
+A third built-in theme, Newspaper, and a site language for `<html lang>` and the feed. Plus a round of fixes: a security fix on photo pages, two things that stopped the build, long words on phones, and a clean `npm audit`.
+
+### Upgrading from 0.3.1
+
+- **Update as usual:** `git pull && npm install`, then `npm run build`. Don't skip `npm install` this time: dependency versions changed.
+- **A normal build is enough,** no clean build needed. No processed image is regenerated: checked on a 320-photo site, upgraded from 0.3.0 and from 0.3.1, where all 1,598 image files stayed as they were.
+- **What changes in your pages:** the theme's CSS (long words), and on photo pages whose title or caption contains `<`, `>` or `&`, the structured data now writes these as `\u003c` and so on. The text stays the same. In Editorial nothing else changes; Kiezkicker also gets the bigger "NEU!" sticker.
+- **If you have a custom theme** in `site/themes/` whose `photo.html` was copied from a built-in theme: replace `| dump | safe` with `| jsonscript` there (see Security below).
+- **Optional:** set `language` in `site/config/site.yaml` if your site isn't in English, or try `theme: newspaper`.
+
+### Security
+
+- **Security: photo text stays inside the photo page's structured data.** Every theme writes the photo's title, caption and licence into a JSON-LD script on the photo page. A caption containing `</script>` closed that script early, and the rest of the caption became live HTML. All three themes now write these values with a new `jsonscript` filter that escapes them for a script.
+
+### New theme: Newspaper
+
+- **Newspaper, a third built-in theme:** a classical broadsheet with warm newsprint, press ink, double rules and a press-red accent; its dark mode is the Late Edition. Set `theme: newspaper` in `site/config/site.yaml`. The front page has a masthead and the hero photo as lead story, the journal and posts get newspaper typography (drop caps, epigraphs, pull quotes, reading time), and galleries, tags and places are printed as picture spreads: blocks of six photos, numbered through the gallery, with a captions block under each. Pages work without photo titles: captions fall back to place and date. Fonts (Fraunces, JetBrains Mono) ship with the theme. See the [theming guide](docs/theming.md#newspaper).
+
+### Site language
+
+- **Site language:** a new optional `language` in `site/config/site.yaml` (`en`, `de`, `de-CH`, …). Every page declares it in `<html lang>` and the RSS feed in `<language>`, so browsers hyphenate and screen readers pronounce your text in the right language. Until now every site declared English. Without the setting, pages come out exactly as before, and each build says it falls back to `en`. A malformed tag such as `de_DE` stops the build with a hint to the right form, and so does a language that doesn't exist, such as `xx` or `de-XX`. `npm run recover` restores the setting. Theme labels and the month names in dates stay English. See the [content model reference](docs/content-model.md#site-configuration).
+
+### Fixes
+
+- **A year as tag or title no longer stops the build:** YAML reads `tags: [2024]` or `title: 1984` as numbers, which crashed the build. Titles, captions, places, photographers and tags are now always read as text.
+- **`Thumbs.db`, `desktop.ini` and other non-image files in a gallery folder no longer stop the build.** Only image formats Obscura can't read (HEIC, AVIF, GIF, Photoshop files, camera RAW) still fail it with a hint to export; everything else, like Lightroom's `.xmp` files, is ignored.
+- **Long titles and long words fit on phones:** with long titles, long German compound words, long tags or long URLs, pages in Editorial and Kiezkicker no longer stick out sideways or get cut off. Long words hyphenate in headings (with the site language) and break only where nothing else fits; photo pages, posts and Kiezkicker's table of contents shrink with them. Normal content looks as before.
+- **Kiezkicker:** the "NEU!" sticker on the front page is bigger and stuck over the cover photo's top-right corner, like a sticker on a magazine cover.
+
+### Dependencies
+
+- **Dependencies: `npm audit` is clean again.** `npm run recover` reads HTML with cheerio, whose parser libraries had published advisories (`parse5`: a crafted page could make it hang; `css-what`: three issues with crafted selectors). Cheerio's latest release doesn't use the fixed versions yet, so Obscura makes npm install them under it until it does.
+
+### For theme authors
+
+- **For theme authors:** write values into a `<script>` element with `{{ value | jsonscript }}` instead of `{{ value | dump | safe }}`; see "Text inside a script" in `docs/theming.md`.
+- **For theme authors:** `site.language` is always set; a theme writes it into `<html lang>` and the feed. The theme contract checks this for every built-in theme (see [Language](docs/theming.md#language) in the theming guide).
+- **For theme authors:** `gallery.html` now also gets `galleries`, the listed galleries in their order, e.g. to link the previous and next gallery.
+- **For theme authors:** every built-in theme is one self-contained folder with its own `README.md` and its own tests in `tests/`, next to its templates and assets ([ADR-020](docs/adr/ADR-020-self-contained-themes.md)). A new theme is checked by the shared theme tests without writing a test; what holds for one theme alone stays in its folder.
+
+## 0.3.1 — 2026-12-20
+
+The first theme beyond Editorial, and the proof that Obscura's theming works: a theme is a folder of templates and CSS. Every built-in theme passes the same shared checks, and adds its own tests for its look. The build itself only gained a few template variables for it.
+
+### Upgrading from 0.3.0
+
+- **Nothing to do.** Existing sites build exactly as before: Editorial's output is unchanged apart from the build timestamp.
+- **To try the new theme,** set `theme: kiezkicker` in `site/config/site.yaml` and run `npm run build`. A normal build is enough, no clean build needed: it writes every page and the theme's CSS and scripts fresh, and reuses the processed images, which don't depend on the theme. Switching back works the same way (see [Switching Themes](docs/theming.md#switching-themes)).
+
+### New theme: Kiezkicker
+
+- **A second built-in theme**, `theme: kiezkicker`: a 90s fanzine from the Kiez, laid out as one magazine sheet on wide screens, with the homepage as a zine cover, pasted-in thumbnails with label-maker captions, a typed index card for photo metadata, tag stickers, sticker walls for tags and locations, and a "Flutlicht" dark mode. The blog reads like the contents page of an issue, with the newest post as lead story. Photos in posts and pages are prints taped onto the page. Photos are never filtered. See [the theming guide](docs/theming.md#kiezkicker).
+- **Made for phones too:** below 768px the zine gets quieter. Galleries become two-column contact sheets edged like 35mm film, the cover photo runs full width with a centred typed caption, the photo page shows the photo and a plain list of its data, and the lightbox caption is just the title and a link to the photo page. The menu opens as a ransom note on frosted paper, with the ⚽ for Flutlicht one tap away beside it. The theme works from 320px wide.
+- **For theme authors:** three new template variables, `galleries` (the listed galleries, on the homepage), `build_month` (`MM/YYYY`, on every page) and `post_photos` (each post's first embedded photo, on the blog index), and a `graphemes` filter that splits text into characters without breaking emoji or accents. The theming guide now lists every required template and the rules every theme must follow: responsive down to 320px, the generator tag, the hooks `npm run recover` relies on, no third-party requests and relative URLs in CSS.
+- **Tests, shared and theme-specific:**
+  - *Shared:* every built-in theme, found through its `manifest.yaml`, runs through the theme contract and the `npm run recover` round trip, so a new theme gets these checks without writing a test. The contract checks that all required templates exist and the build succeeds, that every URL in the sitemap renders, that every page has the generator and viewport tags, that no requests go to third parties, that asset URLs in the CSS are relative, and that the hooks recovery relies on are on every page type.
+  - *Theme-specific:* Kiezkicker has 79 tests of its own for its look and behaviour: the phone layout, the contact sheets, the burger menu, the lightbox caption and the masonry layout script. Editorial's look is covered by the core tests, which build with the default theme. The [theming guide](docs/theming.md#rules-every-theme-must-follow) explains both.
+
+### Smaller changes
+
+- **Example site:** the title is now just "Obscura", with "A Static Site Generator for Photographers only" as the subtitle, so new sites start with both fields in use. Existing sites are not affected.
+- **Documentation:** [CONTRIBUTING.md](CONTRIBUTING.md) now describes the short-lived branch workflow, the optional [beans](https://github.com/hmans/beans) tickets in `.beans/`, and how to use AI coding agents.
+
 ## 0.3.0 — 2026-12-11
 
 ### Upgrading from 0.2.x

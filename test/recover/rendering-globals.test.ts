@@ -18,6 +18,7 @@ const minimalSiteConfig: SiteConfig = {
   base_path: '',
   title: 'Test',
   theme: 'editorial',
+  language: 'en',
   recent_shots_count: 10,
   images: {
     breakpoints: [400, 800, 1200, 2400],
@@ -29,6 +30,8 @@ const minimalSiteConfig: SiteConfig = {
   social_links: [],
   photo_display_fields: ['date', 'camera'],
   lightbox_display_fields: ['date'],
+  read_gps_from_files: false,
+  allow_config_edits: true,
 };
 
 describe('rendering globals', () => {

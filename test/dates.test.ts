@@ -26,7 +26,7 @@ describe('parseContentDate', () => {
       ['2024-06-15', '2024-06-15T00:00:00.000Z'],
       ['2024-06-15 23:30', '2024-06-15T23:30:00.000Z'],
       ['2024-06-15T00:30:00', '2024-06-15T00:30:00.000Z'],
-      // EXIF text, as exifr returns it with reviveValues: false
+      // EXIF text
       ['2024:06:15 23:30:00', '2024-06-15T23:30:00.000Z'],
       // Timezone suffixes are ignored: the written value wins (ADR-017).
       ['2026-11-24T23:30:00-05:00', '2026-11-24T23:30:00.000Z'],
@@ -112,6 +112,7 @@ describe('template date filters', () => {
     base_path: '',
     title: 'Test',
     theme: 'editorial',
+    language: 'en',
     recent_shots_count: 12,
     images: { breakpoints: [400], webp_quality: 85, max_dimension: 2400 },
     license: 'all-rights-reserved',
@@ -119,6 +120,8 @@ describe('template date filters', () => {
     social_links: [],
     photo_display_fields: [],
     lightbox_display_fields: [],
+    read_gps_from_files: false,
+    allow_config_edits: true,
   };
   const templates = resolve(
     import.meta.dirname,

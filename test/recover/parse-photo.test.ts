@@ -16,6 +16,14 @@ describe('parsePhotoPage', () => {
     expect(result.value.photoSlug).toBe('寺');
   });
 
+  it('reads a hidden photo (obscura-cgf1)', () => {
+    const url = 'https://example.com/photography/sample/sample-01/';
+    const hidden = parsePhotoPage(fixture('photo-hidden.html'), url);
+    expect(hidden.value.metadata.listed).toBe(false);
+    const listed = parsePhotoPage(fixture('photo-full.html'), url);
+    expect(listed.value.metadata.listed).toBeUndefined();
+  });
+
   it('extracts every field from a fully populated page', () => {
     const html = fixture('photo-full.html');
     const result = parsePhotoPage(
@@ -44,6 +52,19 @@ describe('parsePhotoPage', () => {
     );
     expect(result.value.imageExt).toBe('.webp');
     expect(result.warnings).toHaveLength(0);
+  });
+
+  it('reads tags and the location that have no page', () => {
+    // Tags and the location only hidden photos have get no page, so they
+    // aren't links (obscura-cgf1)
+    const result = parsePhotoPage(
+      fixture('photo-unlinked.html'),
+      'https://example.com/photography/sample/sample-01/',
+    );
+    expect(result.value.metadata).toMatchObject({
+      location: 'Secret Place',
+      tags: ['monochrome', 'private-client', 'people'],
+    });
   });
 
   it('emits only the title when no other metadata is present', () => {
@@ -77,5 +98,22 @@ describe('parsePhotoPage', () => {
     expect(result.value.metadata.iso).toBe(100);
     expect(result.value.metadata.focal_length).toBeUndefined();
     expect(result.value.metadata.shutter_speed).toBeUndefined();
+  });
+
+  // Sites built with 0.6.1 or older show "2ss" (obscura-yai2)
+  it.each([
+    ['2s', '2'],
+    ['2ss', '2'],
+    ['1.3ss', '1.3'],
+    ['1/250s', '1/250'],
+    ['0.8s', '0.8'],
+  ])('reads the shutter speed from "%s"', (shown, expected) => {
+    const html = fixture('photo-full.html').replace('1/200s', shown);
+    expect(html).toContain(shown);
+    const result = parsePhotoPage(
+      html,
+      'https://example.com/photography/sample/sample-01/',
+    );
+    expect(result.value.metadata.shutter_speed).toBe(expected);
   });
 });

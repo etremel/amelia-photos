@@ -1,0 +1,266 @@
+/**
+ * Editorial-only behaviour: checks of Editorial's own markup that would not
+ * hold for another theme. The theme contract every theme must meet lives in
+ * the core's test/theme-contract.test.ts, and core behaviour that merely
+ * renders through the default theme stays in test/ (see ADR-020).
+ */
+import { describe, it, expect, afterAll } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { createRenderingEngine } from '../../../src/rendering.js';
+import type { SiteConfig } from '../../../src/types.js';
+import {
+  buildFixtureWithTheme,
+  mediaBlocks,
+  page,
+  removeWorkDir,
+  themeCss,
+} from '../../../test/helpers/themes.js';
+
+const workDirs: string[] = [];
+
+afterAll(async () => {
+  await Promise.all(workDirs.map((d) => removeWorkDir(d)));
+});
+
+function makeConfig(overrides: Partial<SiteConfig> = {}): SiteConfig {
+  return {
+    base_url: 'https://example.com',
+    base_path: '',
+    title: 'Test Site',
+    theme: 'editorial',
+    language: 'en',
+    recent_shots_count: 12,
+    images: { breakpoints: [400], webp_quality: 85, max_dimension: 2400 },
+    license: 'all-rights-reserved',
+    gallery_default_layout: 'masonry',
+    social_links: [],
+    photo_display_fields: [],
+    lightbox_display_fields: [],
+    read_gps_from_files: false,
+    allow_config_edits: true,
+    ...overrides,
+  };
+}
+
+const THEME_TEMPLATES = resolve(import.meta.dirname, '..', 'templates');
+
+describe('subtitle template rendering', () => {
+  it('renders subtitle in hero when configured', () => {
+    const config = makeConfig({ subtitle: 'Landscapes & Portraits' });
+    const engine = createRenderingEngine(THEME_TEMPLATES, config);
+    const html = engine.env.render('homepage.html', {
+      site: config,
+      nav_items: [],
+      recent_photos: [],
+      hero: null,
+      current_year: 2026,
+    });
+    expect(html).toContain(
+      '<title>Test Site - Landscapes &amp; Portraits</title>',
+    );
+    expect(html).toContain('site-title__subtitle');
+    expect(html).toContain('Landscapes &amp; Portraits');
+  });
+
+  it('renders hero subtitle element inside hero section', () => {
+    const config = makeConfig({ subtitle: 'Fine Art' });
+    const engine = createRenderingEngine(THEME_TEMPLATES, config);
+    const html = engine.env.render('homepage.html', {
+      site: config,
+      nav_items: [],
+      recent_photos: [],
+      hero: {
+        photo: {
+          slug: 'test/photo',
+          variants: [],
+          metadata: { title: 'Test' },
+        },
+      },
+      current_year: 2026,
+    });
+    expect(html).toContain('<p class="hero__subtitle">Fine Art</p>');
+  });
+
+  it('does not render subtitle elements when not configured', () => {
+    const config = makeConfig();
+    const engine = createRenderingEngine(THEME_TEMPLATES, config);
+    const html = engine.env.render('homepage.html', {
+      site: config,
+      nav_items: [],
+      recent_photos: [],
+      hero: null,
+      current_year: 2026,
+    });
+    expect(html).toContain('<title>Test Site</title>');
+    expect(html).not.toContain('hero__subtitle');
+    expect(html).not.toContain('site-title__subtitle');
+    expect(html).not.toContain('site-title__separator');
+  });
+
+  it('renders subtitle in nav bar with dash separator', () => {
+    const config = makeConfig({ subtitle: 'Portraits' });
+    const engine = createRenderingEngine(THEME_TEMPLATES, config);
+    const html = engine.env.render('homepage.html', {
+      site: config,
+      nav_items: [],
+      recent_photos: [],
+      hero: null,
+      current_year: 2026,
+    });
+    expect(html).toContain('site-title__separator');
+    expect(html).toContain(
+      '<span class="site-title__subtitle">Portraits</span>',
+    );
+  });
+
+  it('does not include subtitle in footer copyright', () => {
+    const config = makeConfig({ subtitle: 'Portraits' });
+    const engine = createRenderingEngine(THEME_TEMPLATES, config);
+    const html = engine.env.render('homepage.html', {
+      site: config,
+      nav_items: [],
+      recent_photos: [],
+      hero: null,
+      current_year: 2026,
+    });
+    const footerMatch = html.match(/<footer[\s\S]*?<\/footer>/);
+    expect(footerMatch).toBeTruthy();
+    expect(footerMatch![0]).not.toContain('Portraits');
+  });
+});
+
+describe('editorial is untouched by the kiezkicker blog contents page', () => {
+  it('leaves the editorial blog index without photos', async () => {
+    // The fixture post hello-world embeds test-photo; core now passes that
+    // photo to every theme's blog index, and editorial must ignore it.
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const $ = await page(site, 'blog/index.html');
+    expect($('.post-list__item')).toHaveLength(1);
+    expect($('.post-list img')).toHaveLength(0);
+  });
+});
+
+describe('the photo page', () => {
+  it('keeps the metadata under the text until the screen is 64em wide', async () => {
+    // On a tablet in portrait (about 820px) a side column leaves the
+    // metadata about 280px, and long values wrap.
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const css = await themeCss(site);
+    expect(mediaBlocks(css, '@media (min-width: 64em) {')).toMatch(
+      /\.photo-detail__body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 3fr\) minmax\(0, 2fr\)/u,
+    );
+    expect(mediaBlocks(css, '@media (min-width: 48em) {')).not.toMatch(
+      /\.photo-detail/u,
+    );
+  });
+});
+
+describe('the layout script', () => {
+  it('runs without an error on a page without a photo grid', async () => {
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const $ = await page(site, 'blog/hello-world/index.html');
+    expect($('.gallery-grid')).toHaveLength(0);
+    const script = $('script')
+      .toArray()
+      .map((el) => $(el).text())
+      .find((text) => text.includes('gallery-layout'));
+    expect(script).toBeDefined();
+    // A page as the browser sees it, without a grid and no layout saved yet
+    const noop = (): void => undefined;
+    const browser = {
+      document: {
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: noop,
+      },
+      window: { addEventListener: noop },
+      localStorage: { getItem: () => null, setItem: noop },
+    };
+    expect(() => {
+      runInNewContext(script ?? '', browser);
+    }).not.toThrow();
+  });
+
+  it('gives masonry cards their final height before the photos load (obscura-syb2)', async () => {
+    // Sized one by one as the photos arrive, the cards below change columns
+    // and the page jumps
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const $ = await page(site, 'photography/test-gallery/index.html');
+    const script = $('script')
+      .toArray()
+      .map((el) => $(el).text())
+      .find((text) => text.includes('gallery-layout'));
+    const noop = (): void => undefined;
+    // A 3:2 photo that hasn't loaded, in a column 300px wide
+    const photo = {
+      complete: false,
+      naturalWidth: 0,
+      naturalHeight: 0,
+      getAttribute: (name: string) =>
+        ({ width: '800', height: '533' })[name] ?? null,
+      addEventListener: noop,
+    };
+    const card = {
+      style: { gridRowEnd: '' },
+      querySelector: () => photo,
+      getBoundingClientRect: () => ({ width: 300 }),
+    };
+    const grid = {
+      classList: { add: noop, toggle: noop },
+      getAttribute: () => 'masonry',
+      querySelectorAll: () => [card],
+    };
+    runInNewContext(script ?? '', {
+      document: {
+        querySelector: () => grid,
+        querySelectorAll: (sel: string) =>
+          sel === '.gallery-grid' ? [grid] : [],
+        addEventListener: noop,
+      },
+      window: { addEventListener: noop },
+      localStorage: { getItem: () => null, setItem: noop },
+      getComputedStyle: () => ({ rowGap: '6px' }),
+    });
+    // 199.9px high in rows of 4px with 6px between them
+    expect(card.style.gridRowEnd).toBe('span 21');
+  });
+});
+
+describe('thumbnails in a photo grid', () => {
+  it('carry the size of their photo on every page (obscura-syb2)', async () => {
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    for (const path of [
+      'index.html',
+      'photography/test-gallery/index.html',
+      'tags/test/index.html',
+      'locations/berlin-germany/index.html',
+    ]) {
+      const $ = await page(site, path);
+      const thumbs = $('.gallery-grid .gallery-item img').toArray();
+      expect(thumbs.length, path).toBeGreaterThan(0);
+      for (const img of thumbs) {
+        expect(Number($(img).attr('width')), path).toBeGreaterThan(0);
+        expect(Number($(img).attr('height')), path).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe('tags without a page', () => {
+  it('look like the other tags at rest, without a hover', () => {
+    const css = readFileSync(
+      resolve(import.meta.dirname, '../assets/css/style.css'),
+      'utf8',
+    );
+    // A plain .tag already has the muted tag colour; only the link hovers
+    expect(css).toMatch(/\.tag--no-page\s*\{[^}]*cursor:\s*default/u);
+    expect(css).not.toMatch(/\.tag--no-page[^{]*:hover/u);
+  });
+});

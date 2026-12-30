@@ -61,7 +61,11 @@ describe('full build pipeline', () => {
     const result = await build(WORK_DIR);
     expect(result.success).toBe(true);
     expect(result.photoCount).toBe(3);
-    expect(result.pageCount).toBeGreaterThan(0);
+    // The pages a visitor can open: no feed, no sitemap (obscura-z3x6)
+    const files = await readdir(resolve(WORK_DIR, 'dist'), { recursive: true });
+    expect(result.pageCount).toBe(
+      files.filter((file) => file.endsWith('.html')).length,
+    );
   });
 
   it('generates index.html (homepage)', async () => {
@@ -127,7 +131,7 @@ describe('full build pipeline', () => {
     const html = await readFile(path, 'utf-8');
     expect(html).toContain('Hello World');
     expect(html).toMatch(
-      /<time class="post-list__date" datetime="2024-06-20">\s*20 June 2024\s*<\/time>/u,
+      /<time[^>]*datetime="2024-06-20">\s*20 June 2024\s*<\/time>/u,
     );
   });
 

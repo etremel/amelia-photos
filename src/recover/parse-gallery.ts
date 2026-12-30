@@ -19,7 +19,17 @@ function deriveSlug(pageUrl: string): string {
   return decodeUrlSegment(m[1]);
 }
 
-function detectLayout($: cheerio.CheerioAPI): GalleryLayout | undefined {
+/**
+ * The layout a page's photo grid starts with: on a gallery page the gallery's
+ * own or else the site default, on the homepage the site default. Undefined
+ * for a theme that has no layouts (Newspaper) and for a page without photos.
+ */
+export function detectLayout($: cheerio.CheerioAPI): GalleryLayout | undefined {
+  const layout = $('.gallery-grid[data-default-layout]')
+    .first()
+    .attr('data-default-layout');
+  if (layout === 'grid' || layout === 'masonry') return layout;
+  // Classes no built-in theme writes; a custom theme may
   const container = $('.gallery').first();
   if (container.hasClass('gallery--grid')) return 'grid';
   if (container.hasClass('gallery--masonry')) return 'masonry';
@@ -44,10 +54,12 @@ export function parseGalleryPage(
     });
   }
 
-  // Editorial shows .page-subtitle only when there's no gallery index.md.
-  // When index.md is present, it's rendered as .gallery-content and the
-  // description is suppressed — recovered separately by parseGalleryContent.
-  const description = $('.page-subtitle').first().text().trim();
+  // Themes show .page-subtitle only when there's no gallery index.md, whose
+  // text replaces it (recovered separately by parseGalleryContent). The
+  // description is then only in og:description.
+  const description =
+    $('.page-subtitle').first().text().trim() ||
+    ($('meta[property="og:description"]').attr('content') ?? '').trim();
   const layout = detectLayout($);
 
   const entry: GalleryEntry = {
@@ -59,6 +71,18 @@ export function parseGalleryPage(
   };
 
   return { value: { entry }, warnings };
+}
+
+/**
+ * The entry without its layout if that is the site default anyway: a page
+ * doesn't say which of the two set it. Without a known default, it stays.
+ */
+export function withoutDefaultLayout(
+  entry: GalleryEntry,
+  siteDefault: GalleryLayout | undefined,
+): GalleryEntry {
+  const { layout, ...rest } = entry;
+  return layout === siteDefault ? rest : entry;
 }
 
 /**
@@ -87,6 +111,26 @@ export function parseGalleryContent(html: string): {
       conversionFailed: true,
       rawHtml: bodyHtml,
     };
+  }
+}
+
+/**
+ * The gallery overview's own text (site/content/photos/index.md), from
+ * <div class="gallery-index-content"> on /photography/, as Markdown. Null when
+ * the overview has none, or the text can't be converted.
+ */
+export function parseGalleryOverviewContent(html: string): string | null {
+  const $ = cheerio.load(html);
+  const section = $('.gallery-index-content').first();
+  if (section.length === 0) return null;
+  rewritePhotoCards(section, $);
+  try {
+    const markdown = postProcessShortcodes(
+      turndown.turndown(section.html() ?? '').trim(),
+    );
+    return markdown.length > 0 ? markdown : null;
+  } catch {
+    return null;
   }
 }
 

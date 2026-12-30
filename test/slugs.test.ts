@@ -3,11 +3,13 @@ import {
   decodeUrlSegment,
   encodeUrlPath,
   findSlugCollisions,
+  slugCollisionWarning,
   namespacedSlug,
   slugify,
   slugifyFilename,
   SlugIndex,
 } from '../src/slugs.js';
+import { renderMessage } from '../src/messages.js';
 
 describe('slugifyFilename', () => {
   it('lowercases and strips extension', () => {
@@ -163,11 +165,20 @@ describe('SlugIndex — outdated slugs (ADR-019)', () => {
     expect(index.resolve('city/kln-dom')).toBe('city/koeln-dom');
     expect(index.resolve('strae')).toBe('city/strasse');
 
-    const warnings = index.outdatedSlugWarnings();
+    const warnings = index.outdatedSlugWarnings().map(renderMessage);
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain('"city/kln-dom" is outdated');
     expect(warnings[0]).toContain('use "city/koeln-dom"');
     expect(warnings[1]).toContain('"strae" is outdated');
+  });
+
+  it('writes the outdated-slug warning as ⚠ plus an indented second line', () => {
+    const index = makeIndex();
+    index.resolve('strae');
+    expect(index.outdatedSlugWarnings().map(renderMessage)).toEqual([
+      '⚠ Photo slug "strae" is outdated — use "city/strasse" instead.\n' +
+        '  Slugs now keep umlauts and accents (Köln → koeln); the old slug still works for now but will be removed in a future version.',
+    ]);
   });
 
   it('prefers a real photo over an alias with the same slug', () => {
@@ -195,6 +206,19 @@ describe('SlugIndex — outdated slugs (ADR-019)', () => {
     index.register('g', 'Köln.jpg', '/p/g/Köln.jpg');
     expect(() => index.register('g', 'Koeln.jpg', '/p/g/Koeln.jpg')).toThrow(
       'Duplicate photo slug "g/koeln"',
+    );
+  });
+});
+
+describe('slugCollisionWarning', () => {
+  it('names the spellings, then says what to do on an indented line', () => {
+    expect(
+      renderMessage(
+        slugCollisionWarning('Tags', ['Black & White', 'black-white']),
+      ),
+    ).toBe(
+      '⚠ Tags "Black & White" and "black-white" have the same URL and are shown on one page.\n' +
+        '  Use one spelling if they are meant to be the same; otherwise rename one.',
     );
   });
 });
@@ -229,5 +253,59 @@ describe('URL path encoding', () => {
   it('decodes a path segment and tolerates malformed input', () => {
     expect(decodeUrlSegment('%E6%9D%B1%E4%BA%AC')).toBe('東京');
     expect(decodeUrlSegment('100%')).toBe('100%');
+  });
+});
+
+describe('SlugIndex — file names in references (obscura-zvsy)', () => {
+  function makeIndex(): SlugIndex {
+    const index = new SlugIndex();
+    index.register('usa', 'L1005554.jpg', '/p/usa/L1005554.jpg');
+    index.register('usa', 'LIMG_8634.jpg', '/p/usa/LIMG_8634.jpg');
+    index.register('city', 'Köln Dom.jpg', '/p/city/Köln Dom.jpg');
+    index.register('a', 'IMG_0001.jpg', '/p/a/IMG_0001.jpg');
+    index.register('b', 'IMG_0001.jpg', '/p/b/IMG_0001.jpg');
+    index.register('g', 'v1.2 draft.jpg', '/p/g/v1.2 draft.jpg');
+    return index;
+  }
+
+  it('accepts upper case', () => {
+    expect(makeIndex().resolve('usa/L1005554')).toBe('usa/l1005554');
+  });
+
+  it('accepts underscores and a photo extension in any case', () => {
+    const index = makeIndex();
+    expect(index.resolve('usa/LIMG_8634')).toBe('usa/limg-8634');
+    expect(index.resolve('usa/LIMG_8634.jpg')).toBe('usa/limg-8634');
+    expect(index.resolve('usa/LIMG_8634.JPG')).toBe('usa/limg-8634');
+  });
+
+  it('accepts a bare file name', () => {
+    expect(makeIndex().resolve('LIMG_8634')).toBe('usa/limg-8634');
+  });
+
+  it('applies the slug rules to umlauts and other dots', () => {
+    const index = makeIndex();
+    expect(index.resolve('Köln Dom.jpg')).toBe('city/koeln-dom');
+    expect(index.resolve('g/v1.2 draft')).toBe('g/v12-draft');
+  });
+
+  it('still fails for a missing photo, quoting what was written', () => {
+    expect(() => makeIndex().resolve('IMG_9999')).toThrow(
+      'Photo not found: "IMG_9999"',
+    );
+  });
+
+  it('still fails for a file name in two galleries', () => {
+    expect(() => makeIndex().resolve('IMG_0001')).toThrow(
+      /Ambiguous photo slug "IMG_0001".*a\/img-0001, b\/img-0001/u,
+    );
+  });
+
+  it('keeps resolving outdated slugs with their warning', () => {
+    const index = makeIndex();
+    expect(index.resolve('city/kln-dom')).toBe('city/koeln-dom');
+    expect(renderMessage(index.outdatedSlugWarnings()[0]!)).toContain(
+      '"city/kln-dom"',
+    );
   });
 });

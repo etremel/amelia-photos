@@ -21,7 +21,6 @@ function makePhoto(
       photographer: '',
       ...metadata,
     },
-    exif: {},
     variants: [],
     thumbnailPath: '',
     ...overrides,
@@ -60,6 +59,14 @@ describe('buildTagPages', () => {
     expect(pages[0]!.photos).toHaveLength(3);
   });
 
+  it('lists a photo once when it has the same tag in two spellings', () => {
+    const pages = buildTagPages([
+      makeGallery('g', [makePhoto('g/a', ['Berlin', 'berlin'])]),
+    ]);
+    expect(pages.map((p) => p.slug)).toEqual(['berlin']);
+    expect(pages[0]!.photos).toHaveLength(1);
+  });
+
   it('collects photos across galleries and remembers each photo’s gallery', () => {
     const street = makeGallery('street', [makePhoto('street/a', ['bw'])]);
     const travel = makeGallery('travel', [makePhoto('travel/b', ['bw'])]);
@@ -69,23 +76,16 @@ describe('buildTagPages', () => {
     ).toEqual(['street:street/a', 'travel:travel/b']);
   });
 
-  it('sorts photos newest first, using the EXIF date when metadata has none', () => {
+  it('sorts photos newest first, undated ones last', () => {
     const pages = buildTagPages([
       makeGallery('g', [
         makePhoto('g/old', ['x'], { date: new Date('2020-01-01') }),
         makePhoto('g/undated', ['x']),
-        makePhoto(
-          'g/exif-only',
-          ['x'],
-          {},
-          { exif: { date: new Date('2024-01-01') } },
-        ),
         makePhoto('g/new', ['x'], { date: new Date('2025-01-01') }),
       ]),
     ]);
     expect(pages[0]!.photos.map((p) => p.photo.slug)).toEqual([
       'g/new',
-      'g/exif-only',
       'g/old',
       'g/undated',
     ]);

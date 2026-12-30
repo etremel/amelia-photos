@@ -1,4 +1,7 @@
 import * as cheerio from 'cheerio';
+import { isSocialPlatform } from '../config.js';
+import { DEFAULT_LANGUAGE, checkLanguage } from '../language.js';
+import { detectLayout } from './parse-gallery.js';
 import type { NavItem, SocialPlatform } from '../types.js';
 import type {
   ParseResult,
@@ -55,9 +58,7 @@ function parseNavigation(
 }
 
 function navUrlFromHref(href: string, basePath: string): string | null {
-  if (href.startsWith('http://') || href.startsWith('https://')) {
-    return href;
-  }
+  if (/^(?:https?:\/\/|mailto:|tel:)/iu.test(href)) return href;
   if (!href.startsWith('/')) return null;
   const path =
     basePath && href.startsWith(basePath) ? href.slice(basePath.length) : href;
@@ -78,6 +79,7 @@ const SOCIAL_HOST_PATTERNS: ReadonlyArray<{
   { host: /(^|\.)pixelfed\.social$/u, platform: 'pixelfed' },
   { host: /(^|\.)mastodon\.social$/u, platform: 'mastodon' },
   { host: /(^|\.)glass\.photo$/u, platform: 'glass' },
+  { host: /(^|\.)obscura\.md$/u, platform: 'obscura' },
 ];
 
 function detectSocialPlatform(url: string): SocialPlatform | null {
@@ -179,13 +181,17 @@ export function parseHomepage(
     }
   })();
 
+  // The generator tag names the default photographer (ADR-015, addendum).
+  // Sites built before that have at most Newspaper's visible credit.
+  const taggedPhotographer = $('meta[name="generator"]')
+    .first()
+    .attr('data-default-photographer')
+    ?.trim();
   const credit = $('footer .site-credit').first().text().trim();
   const photographerMatch =
     /^(?:Photography|Photos?|Images?)\s+by\s+(.+)$/iu.exec(credit);
   const defaultPhotographer =
-    photographerMatch && photographerMatch[1] !== undefined
-      ? photographerMatch[1].trim()
-      : undefined;
+    taggedPhotographer || photographerMatch?.[1]?.trim() || undefined;
 
   const socialLinks: {
     readonly platform: SocialPlatform;
@@ -193,11 +199,43 @@ export function parseHomepage(
   }[] = [];
   $('footer .social-links a[href]').each((_, el) => {
     const href = $(el).attr('href') ?? '';
-    const platform = detectSocialPlatform(href);
-    if (platform) socialLinks.push({ platform, url: href });
+    // Themes name the platform in the label; the domain is the fallback for
+    // older builds. Bluesky, Mastodon and Pixelfed run on many servers.
+    const label = ($(el).attr('aria-label') ?? '').trim().toLowerCase();
+    const platform = isSocialPlatform(label)
+      ? label
+      : detectSocialPlatform(href);
+    if (platform) {
+      socialLinks.push({ platform, url: href });
+    } else {
+      warnings.push({
+        category: 'site',
+        subject: href,
+        message:
+          'social link skipped: its platform is unknown; add it to social_links in site.yaml by hand',
+      });
+    }
   });
 
+  // Language: <html lang>, unless it is the default. A tag the build would
+  // refuse (malformed or unknown) is skipped with a warning.
+  const lang = $('html').first().attr('lang')?.trim() ?? '';
+  let language: string | undefined;
+  if (lang.length > 0) {
+    const check = checkLanguage(lang);
+    if (!check.ok) {
+      warnings.push({
+        category: 'site',
+        subject: 'homepage',
+        message: `ignored <html lang="${lang}">: ${check.reason === 'unknown' ? 'not a known language' : 'not a valid language tag'}`,
+      });
+    } else if (check.tag !== DEFAULT_LANGUAGE) {
+      language = check.tag;
+    }
+  }
+
   const heroImage = detectHeroImage($);
+  const defaultLayout = detectLayout($);
   const baseUrlPath = ((): string => {
     try {
       return new URL(baseUrl).pathname.replace(/\/+$/u, '');
@@ -214,8 +252,12 @@ export function parseHomepage(
       base_url: baseUrl,
       ...(subtitle !== undefined && { subtitle }),
       ...(description !== undefined && { description }),
+      ...(language !== undefined && { language }),
       ...(defaultPhotographer !== undefined && {
         default_photographer: defaultPhotographer,
+      }),
+      ...(defaultLayout !== undefined && {
+        gallery_default_layout: defaultLayout,
       }),
       ...(heroImage !== undefined && { hero_image: heroImage }),
       ...(navigation !== undefined && { navigation }),

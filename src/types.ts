@@ -58,15 +58,20 @@ export const ALL_DISPLAY_FIELDS: readonly DisplayField[] = [
 
 export type GalleryLayout = 'grid' | 'masonry';
 
-export type SocialPlatform =
-  | '500px'
-  | 'bluesky'
-  | 'flickr'
-  | 'github'
-  | 'instagram'
-  | 'mastodon'
-  | 'pixelfed'
-  | 'glass';
+/** The platforms Obscura has an icon for. */
+export const SOCIAL_PLATFORMS = [
+  '500px',
+  'bluesky',
+  'flickr',
+  'github',
+  'glass',
+  'instagram',
+  'mastodon',
+  'obscura',
+  'pixelfed',
+] as const;
+
+export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 
 export interface SocialLink {
   readonly platform: SocialPlatform;
@@ -80,6 +85,11 @@ export interface SiteConfig {
   readonly description?: string | undefined;
   readonly subtitle?: string | undefined;
   readonly theme: string;
+  /**
+   * The site's language as a BCP 47 tag in canonical form (`en`, `de`,
+   * `de-CH`). Themes write it into `<html lang>` and the feed. Default `en`.
+   */
+  readonly language: string;
   readonly recent_shots_count: number;
   readonly images: ImageConfig;
   readonly license: string;
@@ -89,10 +99,20 @@ export interface SiteConfig {
   readonly lightbox_display_fields: readonly DisplayField[];
   /** Default photographer name for all photos (can be overridden per-photo in sidecar YAML). */
   readonly default_photographer?: string | undefined;
+  /**
+   * Whether new sidecars get the GPS coordinates of the photo (ADR-024).
+   * Default false, also when it isn't `true` or `false`.
+   */
+  readonly read_gps_from_files: boolean;
   /** Optional hero image for homepage: "gallery-slug/photo-slug" */
   readonly hero_image?: string | undefined;
   /** Optional custom navigation menu items */
   readonly navigation?: readonly NavItem[] | undefined;
+  /**
+   * Whether tools may change anything below site/config/ (ADR-022).
+   * Default true; false when allow_config_edits is false or unreadable.
+   */
+  readonly allow_config_edits: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +220,11 @@ export interface PhotoMetadata {
   readonly tags: readonly string[];
   readonly license: string;
   readonly photographer: string;
+  /**
+   * `false` when the sidecar says `listed: false`: the photo's page is built,
+   * but the photo is in no list (obscura-cgf1). Absent means listed.
+   */
+  readonly listed?: false;
 }
 
 export interface ImageVariant {
@@ -213,7 +238,6 @@ export interface Photo {
   readonly gallerySlug: string;
   readonly sourcePath: string;
   readonly metadata: PhotoMetadata;
-  readonly exif: ExifData;
   readonly variants: readonly ImageVariant[];
   readonly thumbnailPath: string;
 }
@@ -228,7 +252,13 @@ export interface Gallery {
   readonly description?: string;
   readonly listed: boolean;
   readonly layout?: GalleryLayout | undefined;
+  /** The photos the gallery shows: every list reads these. */
   readonly photos: readonly Photo[];
+  /**
+   * Photos with `listed: false` in their sidecar: their pages are built, but
+   * they are in no list (obscura-cgf1). Absent means none.
+   */
+  readonly hiddenPhotos?: readonly Photo[];
   /** Rendered HTML from an optional index.md in the gallery folder. */
   readonly renderedContent?: string | undefined;
 }
@@ -248,6 +278,8 @@ export interface BlogPost {
   readonly slug: string;
   readonly frontmatter: BlogPostFrontmatter;
   readonly content: string;
+  /** The first 50 words as plain text; empty for a post of only photos. */
+  readonly excerpt: string;
   readonly renderedContent: string;
   readonly referencedPhotos: readonly string[];
 }
@@ -300,8 +332,6 @@ export interface LocationPage {
 export interface CrossReferenceGraph {
   /** Map from photo slug to the slugs of posts that reference it */
   readonly photoToPostSlugs: ReadonlyMap<string, readonly string[]>;
-  /** Map from post slug to the slugs of photos it references */
-  readonly postToPhotoSlugs: ReadonlyMap<string, readonly string[]>;
 }
 
 // ---------------------------------------------------------------------------

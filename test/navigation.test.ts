@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { resolveNavigation } from '../src/navigation.js';
+import { navigationWarnings, resolveNavigation } from '../src/navigation.js';
+import { renderMessage } from '../src/messages.js';
 import type { SiteConfig, Page } from '../src/types.js';
 
 /** Minimal SiteConfig for testing — only fields needed by resolveNavigation. */
@@ -9,6 +10,7 @@ function makeConfig(overrides: Partial<SiteConfig> = {}): SiteConfig {
     base_path: '',
     title: 'Test',
     theme: 'editorial',
+    language: 'en',
     recent_shots_count: 12,
     images: { breakpoints: [400], webp_quality: 85, max_dimension: 2400 },
     license: 'all-rights-reserved',
@@ -16,6 +18,8 @@ function makeConfig(overrides: Partial<SiteConfig> = {}): SiteConfig {
     social_links: [],
     photo_display_fields: [],
     lightbox_display_fields: [],
+    read_gps_from_files: false,
+    allow_config_edits: true,
     ...overrides,
   };
 }
@@ -158,6 +162,52 @@ describe('resolveNavigation', () => {
       });
       const nav = resolveNavigation(config, pages);
       expect(nav[0]!.external).toBe(true);
+    });
+  });
+
+  describe('mail and phone links', () => {
+    it.each(['mailto:me@example.com', 'tel:+49123'])(
+      'uses %s as written, in the same tab',
+      (url) => {
+        const config = makeConfig({
+          base_path: '/portfolio',
+          navigation: [{ label: 'Contact', url }],
+        });
+        expect(resolveNavigation(config, pages)).toEqual([
+          { label: 'Contact', href: url, navKey: null, external: false },
+        ]);
+      },
+    );
+  });
+
+  describe('navigationWarnings', () => {
+    const warningsFor = (url: string): string[] =>
+      navigationWarnings(
+        makeConfig({ navigation: [{ label: 'Pics', url }] }),
+        pages,
+      ).map(renderMessage);
+
+    it('warns about a word that is no section and no page', () => {
+      expect(warningsFor('photografy')).toEqual([
+        '⚠ site/config/site.yaml: menu entry "Pics" links to "photografy", which is neither a section nor a page.\n' +
+          '  Use photography, tags, locations, blog, page:<name>, a path such as /photography/street/, or a full address with https://.',
+      ]);
+    });
+
+    it.each([
+      'photography',
+      'about',
+      'page:about',
+      '/custom/',
+      'photography/street',
+      'https://example.com',
+      'mailto:me@example.com',
+    ])('is silent for %s', (url) => {
+      expect(warningsFor(url)).toEqual([]);
+    });
+
+    it('is silent for the default menu, even without its pages', () => {
+      expect(navigationWarnings(makeConfig(), [])).toEqual([]);
     });
   });
 

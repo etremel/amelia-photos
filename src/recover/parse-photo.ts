@@ -78,7 +78,8 @@ function parseSettings(value: string): Partial<PhotoMetadata> {
   if (iso && iso[1] !== undefined) {
     (result as { iso?: number }).iso = Number(iso[1]);
   }
-  const shutter = /\b(\d+\/\d+|\d+(?:\.\d+)?)s\b/u.exec(value);
+  // "2ss": Obscura 0.6.1 and older doubled the unit of long exposures
+  const shutter = /\b(\d+\/\d+|\d+(?:\.\d+)?)ss?\b/u.exec(value);
   if (shutter && shutter[1] !== undefined) {
     (result as { shutter_speed?: string }).shutter_speed = shutter[1];
   }
@@ -137,7 +138,11 @@ export function parsePhotoPage(
     photographer?: string;
     license?: string;
     tags?: readonly string[];
+    listed?: false;
   };
+
+  // Themes mark a hidden photo's page (obscura-cgf1)
+  if ($('.photo-detail[data-listed="false"]').length > 0) mut.listed = false;
 
   const title = $('.photo-detail__title').first().text().trim();
   if (title.length > 0) mut.title = title;
@@ -163,8 +168,13 @@ export function parsePhotoPage(
   const settingsText = extractMeta($, 'Settings')?.text().trim() ?? '';
   Object.assign(metadata, parseSettings(settingsText));
 
-  const location = extractMeta($, 'Location')?.find('a').first().text().trim();
-  if (location && location.length > 0) mut.location = location;
+  // A location without a page (photos of unlisted galleries) isn't a link
+  const locationEl = extractMeta($, 'Location');
+  const locationLink = locationEl?.find('a').first();
+  const location = (
+    locationLink?.length ? locationLink.text() : (locationEl?.text() ?? '')
+  ).trim();
+  if (location.length > 0) mut.location = location;
 
   const photographer = extractMeta($, 'Photographer')?.text().trim();
   if (photographer && photographer.length > 0) mut.photographer = photographer;
@@ -178,7 +188,8 @@ export function parsePhotoPage(
   const tags: string[] = [];
   const tagsEl = extractMeta($, 'Tags');
   if (tagsEl) {
-    tagsEl.find('a.tag').each((_, el) => {
+    // Linked or not: a tag without a page is a span.tag
+    tagsEl.find('.tag').each((_, el) => {
       tags.push($(el).text().trim());
     });
   }

@@ -5,6 +5,8 @@ import {
   parseGalleryPage,
   parseGalleryIndex,
   parseGalleryContent,
+  parseGalleryOverviewContent,
+  withoutDefaultLayout,
 } from '../../src/recover/parse-gallery.js';
 
 const fixture = (name: string): string =>
@@ -37,6 +39,62 @@ describe('parseGalleryPage', () => {
     );
     expect(result.value.entry.listed).toBe(false);
   });
+
+  // With an index.md, themes show its text instead of the description; only
+  // og:description still has it (obscura-fl96)
+  it('reads the description from og:description when the page shows none', () => {
+    const result = parseGalleryPage(
+      '<head><meta property="og:description" content="Fog &amp; rain"></head>' +
+        '<h1>Sample</h1><div class="gallery-content"><p>Own text.</p></div>',
+      'https://example.com/photography/sample/',
+      new Set(['sample']),
+    );
+    expect(result.value.entry.description).toBe('Fog & rain');
+  });
+
+  it('leaves the description out when the page has none anywhere', () => {
+    const result = parseGalleryPage(
+      '<h1>Sample</h1><div class="gallery-content"><p>Own text.</p></div>',
+      'https://example.com/photography/sample/',
+      new Set(['sample']),
+    );
+    expect(result.value.entry).not.toHaveProperty('description');
+  });
+});
+
+describe('gallery layout (obscura-72c6)', () => {
+  const layoutOf = (html: string): string | undefined =>
+    parseGalleryPage(
+      `<h1>Sample</h1>${html}`,
+      'https://example.com/photography/sample/',
+      new Set(['sample']),
+    ).value.entry.layout;
+
+  it('reads data-default-layout from the photo grid', () => {
+    expect(
+      layoutOf('<div class="gallery-grid" data-default-layout="grid"></div>'),
+    ).toBe('grid');
+    expect(
+      layoutOf(
+        '<div class="gallery-grid" data-default-layout="masonry"></div>',
+      ),
+    ).toBe('masonry');
+  });
+
+  it('finds none when the theme writes none, or an unknown one', () => {
+    expect(layoutOf('<div class="gallery-grid"></div>')).toBeUndefined();
+    expect(
+      layoutOf('<div class="gallery-grid" data-default-layout="pile"></div>'),
+    ).toBeUndefined();
+  });
+
+  it('keeps a layout only where it differs from the site default', () => {
+    const entry = { slug: 'a', title: 'A', listed: true };
+    const grid = { ...entry, layout: 'grid' as const };
+    expect(withoutDefaultLayout(grid, 'grid')).toEqual(entry);
+    expect(withoutDefaultLayout(grid, 'masonry')).toEqual(grid);
+    expect(withoutDefaultLayout(grid, undefined)).toEqual(grid);
+  });
 });
 
 describe('parseGalleryIndex', () => {
@@ -62,5 +120,25 @@ describe('parseGalleryContent', () => {
     const html = fixture('gallery-sample.html');
     const result = parseGalleryContent(html);
     expect(result).toBeNull();
+  });
+});
+
+describe('parseGalleryOverviewContent', () => {
+  // The gallery overview's own text, site/content/photos/index.md
+  // (obscura-9327)
+  it('returns the overview text as Markdown', () => {
+    const html =
+      '<main><h1>Galleries</h1><div class="gallery-index-content page-body">' +
+      '<blockquote><p>»Nothing is original.« – Jim Jarmusch</p></blockquote>' +
+      '</div></main>';
+    expect(parseGalleryOverviewContent(html)).toBe(
+      '> »Nothing is original.« – Jim Jarmusch',
+    );
+  });
+
+  it('returns null when the overview has no text of its own', () => {
+    expect(
+      parseGalleryOverviewContent('<main><h1>Galleries</h1></main>'),
+    ).toBeNull();
   });
 });

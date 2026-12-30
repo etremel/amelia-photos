@@ -1,15 +1,20 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, basename } from 'node:path';
-import { parseDocument } from 'yaml';
-import { writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { isMap, parseDocument } from 'yaml';
 import { isPhotoFile, sidecarPathForPhoto } from './sidecar.js';
-import { parseContentDate } from './dates.js';
+import { tidyCamera, tidyLens } from './camera-names.js';
+import { formatIsoDay } from './dates.js';
+import {
+  parseSidecar,
+  type SidecarValues,
+  type UnreadableValue,
+} from './sidecar-values.js';
+import { onlyKeysChanged, removeKey, setKey } from './yaml-edit.js';
+import { errorText } from './messages.js';
+import { fileProblem } from './yaml-errors.js';
 
 export type EditableField = 'title' | 'location' | 'caption' | 'tags';
-
-export interface SidecarFilter {
-  readonly field: EditableField | 'all';
-}
 
 export interface SidecarSnapshot {
   readonly title: string;
@@ -17,6 +22,13 @@ export interface SidecarSnapshot {
   readonly caption: string;
   readonly tags: readonly string[];
   readonly license?: string;
+  /** `listed: false`: the photo is hidden (obscura-cgf1). */
+  readonly listed?: false;
+  /**
+   * A `listed` the build can't read (`"false"`, empty, a number), as YAML
+   * text; the photo is listed. Any change to listed replaces it.
+   */
+  readonly listedUnreadable?: string;
   readonly photographer?: string;
   readonly camera?: string;
   readonly date?: Date;
@@ -25,6 +37,16 @@ export interface SidecarSnapshot {
   readonly iso?: number;
   readonly aperture?: number;
   readonly shutter_speed?: string;
+  /**
+   * Fields holding something the editor can't show, such as tags that aren't
+   * a list. It must not change them: saving would delete it (ADR-023).
+   */
+  readonly unreadable?: readonly UnreadableValue[];
+  /**
+   * Why the whole sidecar can't be read, such as a YAML error. The empty
+   * values then say nothing about the photo and must not be used.
+   */
+  readonly problem?: string;
 }
 
 export interface SidecarEditTarget {
@@ -40,56 +62,40 @@ export interface SidecarEdits {
   readonly location?: string;
   readonly caption?: string;
   readonly tags?: readonly string[];
-  readonly license?: string;
+  /** Empty: the EXIF artist or the site default applies. */
+  readonly photographer?: string;
+  /** `null` removes the key, so the photo falls back to the site license. */
+  readonly license?: string | null;
+  /** `false` writes `listed: false`; `true` removes the key. */
+  readonly listed?: boolean;
 }
 
-function asString(value: unknown): string {
-  if (typeof value === 'string') return value;
-  return '';
+/** A value `parseListed` can't read, written the way YAML would show it. */
+function unreadableText(value: unknown): string {
+  return value === null ? '' : JSON.stringify(value);
 }
 
-function asStringArray(value: unknown): readonly string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string');
-}
+/** What an empty sidecar says. */
+const NO_VALUES: SidecarValues = {
+  title: '',
+  location: '',
+  caption: '',
+  tags: [],
+  listed: true,
+  listedValue: undefined,
+  unreadable: [],
+};
 
+/** Throws when the sidecar can't be read, see parseSidecar. */
 export function loadSidecarSnapshot(content: string): SidecarSnapshot {
-  const doc = parseDocument(content);
-  const data = doc.toJSON() as Record<string, unknown> | null;
-  if (data === null || typeof data !== 'object') {
-    return { title: '', location: '', caption: '', tags: [] };
-  }
-  const camera = asString(data['camera']);
-  const lens = asString(data['lens']);
-  const date = parseContentDate(data['date']);
-
-  const license = asString(data['license']);
-  const photographer = asString(data['photographer']);
-  const base = {
-    title: asString(data['title']),
-    location: asString(data['location']),
-    caption: asString(data['caption']),
-    tags: asStringArray(data['tags']),
-    ...(license ? { license } : {}),
-    ...(photographer ? { photographer } : {}),
-  };
-
-  const focal_length =
-    typeof data['focal_length'] === 'number' ? data['focal_length'] : undefined;
-  const iso = typeof data['iso'] === 'number' ? data['iso'] : undefined;
-  const aperture =
-    typeof data['aperture'] === 'number' ? data['aperture'] : undefined;
-  const shutter_speed = asString(data['shutter_speed']);
-
+  const { listed, listedValue, unreadable, ...values } = readValues(content);
   return {
-    ...base,
-    ...(camera ? { camera } : {}),
-    ...(lens ? { lens } : {}),
-    ...(date !== undefined ? { date } : {}),
-    ...(focal_length !== undefined ? { focal_length } : {}),
-    ...(iso !== undefined ? { iso } : {}),
-    ...(aperture !== undefined ? { aperture } : {}),
-    ...(shutter_speed ? { shutter_speed } : {}),
+    ...values,
+    ...(listed === false ? { listed } : {}),
+    ...(listed === 'invalid'
+      ? { listedUnreadable: unreadableText(listedValue) }
+      : {}),
+    ...(unreadable.length > 0 ? { unreadable } : {}),
   };
 }
 
@@ -99,8 +105,13 @@ export async function loadSidecarSnapshotFromFile(
   try {
     const content = await readFile(sidecarPath, 'utf-8');
     return loadSidecarSnapshot(content);
-  } catch {
-    return { title: '', location: '', caption: '', tags: [] };
+  } catch (error: unknown) {
+    const empty = { title: '', location: '', caption: '', tags: [] };
+    // No sidecar yet: a photo without any values
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return empty;
+    }
+    return { ...empty, problem: errorText(error) };
   }
 }
 
@@ -132,83 +143,109 @@ export async function scanGallery(
   return targets;
 }
 
-export function filterTargets(
-  targets: readonly SidecarEditTarget[],
-  filter: SidecarFilter,
-): readonly SidecarEditTarget[] {
-  if (filter.field === 'all') return targets;
-  return targets.filter((t) => {
-    switch (filter.field) {
-      case 'title':
-        return t.currentValues.title === '';
-      case 'location':
-        return t.currentValues.location === '';
-      case 'caption':
-        return t.currentValues.caption === '';
-      case 'tags':
-        return t.currentValues.tags.length === 0;
-    }
-  });
+/** The sidecar's values; a YAML error as one line that names its place. */
+function readValues(content: string): SidecarValues {
+  try {
+    return parseSidecar(content) ?? NO_VALUES;
+  } catch (error: unknown) {
+    const { line, reason } = fileProblem(error);
+    throw new Error(
+      line === undefined
+        ? reason
+        : `YAML error in line ${String(line)}: ${reason}`,
+      { cause: error },
+    );
+  }
 }
 
+/** The values as the editor shows them, to compare two states of a file. */
+function shownValues(values: SidecarValues, edits: SidecarEdits): unknown {
+  const { license, photographer, tags, ...rest } = edits;
+  // Like the reader: an empty one is none
+  const orNone = (text: string | null | undefined): string =>
+    text === undefined || text === null || text.trim() === '' ? '' : text;
+  return {
+    ...values,
+    ...rest,
+    tags: (tags ?? values.tags).filter((tag) => tag.trim() !== ''),
+    photographer: orNone(photographer ?? values.photographer),
+    license: orNone(license === undefined ? values.license : license),
+    listedValue: undefined,
+  };
+}
+
+/** One edit as text; only the key of that field changes. */
+function editText<K extends keyof SidecarEdits>(
+  text: string,
+  key: K,
+  value: SidecarEdits[K] | null,
+): string {
+  const { contents } = parseDocument(text);
+  const map = isMap(contents) ? contents : null;
+  // No license of its own, or listed: the key goes
+  if (value === undefined || value === null || value === true) {
+    return map ? removeKey(text, map, key) : text;
+  }
+  return setKey(text, map, key, value);
+}
+
+/**
+ * Changes the edited fields in the sidecar's text and leaves everything else
+ * as it is (ADR-023). Writes nothing, and throws, when a field can't be read
+ * or when the new text wouldn't say exactly what the editor shows.
+ */
 export async function writeSidecarEdits(
   sidecarPath: string,
   edits: SidecarEdits,
 ): Promise<void> {
-  const content = await readFile(sidecarPath, 'utf-8');
-  const doc = parseDocument(content);
-
-  if (edits.title !== undefined) {
-    doc.set('title', edits.title);
-  }
-  if (edits.location !== undefined) {
-    doc.set('location', edits.location);
-  }
-  if (edits.caption !== undefined) {
-    doc.set('caption', edits.caption);
-  }
-  if (edits.tags !== undefined) {
-    doc.set('tags', [...edits.tags]);
-  }
-  if (edits.license !== undefined) {
-    doc.set('license', edits.license);
+  const before = await readFile(sidecarPath, 'utf-8');
+  const values = readValues(before);
+  const fields = (Object.keys(edits) as (keyof SidecarEdits)[]).filter(
+    (field) => edits[field] !== undefined,
+  );
+  const blocked = values.unreadable.find(({ field }) =>
+    fields.some((edited) => edited === field),
+  );
+  if (blocked) {
+    throw new Error(
+      `${blocked.field} can't be changed here: fix it in the file`,
+    );
   }
 
-  await writeFile(sidecarPath, doc.toString(), 'utf-8');
+  let after = before;
+  for (const field of fields) after = editText(after, field, edits[field]);
+  if (after === before) return;
+
+  if (
+    !onlyKeysChanged(before, after, fields) ||
+    !isDeepStrictEqual(
+      shownValues(readValues(after), {}),
+      shownValues(values, edits),
+    )
+  ) {
+    throw new Error(
+      `could not change ${fields.join(', ')} safely; edit the file by hand`,
+    );
+  }
+  await writeFile(sidecarPath, after, 'utf-8');
 }
 
-export function collectAllTags(
-  targets: readonly SidecarEditTarget[],
-): readonly string[] {
-  const seen = new Set<string>();
-  for (const t of targets) {
-    for (const tag of t.currentValues.tags) {
-      seen.add(tag);
-    }
+/**
+ * The EXIF line shown above a photo's fields in both sidecar editors. Like
+ * the themes, it leaves out numbers that are 0.
+ */
+export function buildContextLine(target: SidecarEditTarget): string {
+  const v = target.currentValues;
+  if (v.problem !== undefined) return v.problem;
+  const parts: string[] = [];
+  if (v.camera) parts.push(tidyCamera(v.camera));
+  if (v.date) parts.push(formatIsoDay(v.date));
+  if (v.lens) parts.push(tidyLens(v.lens));
+  if (v.focal_length) {
+    parts.push(`${String(v.focal_length)}mm`);
   }
-  return [...seen].sort();
-}
-
-export function collectAllLocations(
-  targets: readonly SidecarEditTarget[],
-): readonly string[] {
-  const seen = new Set<string>();
-  for (const t of targets) {
-    if (t.currentValues.location !== '') {
-      seen.add(t.currentValues.location);
-    }
-  }
-  return [...seen].sort();
-}
-
-export function countByFilter(
-  targets: readonly SidecarEditTarget[],
-): Record<EditableField | 'all', number> {
-  return {
-    all: targets.length,
-    title: targets.filter((t) => t.currentValues.title === '').length,
-    location: targets.filter((t) => t.currentValues.location === '').length,
-    caption: targets.filter((t) => t.currentValues.caption === '').length,
-    tags: targets.filter((t) => t.currentValues.tags.length === 0).length,
-  };
+  if (v.iso) parts.push(`ISO ${String(v.iso)}`);
+  if (v.aperture) parts.push(`f/${String(v.aperture)}`);
+  if (v.shutter_speed) parts.push(`${v.shutter_speed}s`);
+  return parts.length > 0 ? parts.join(' · ') : 'No EXIF data';
 }

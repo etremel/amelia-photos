@@ -5,7 +5,15 @@ import { extname } from 'node:path';
 import chokidar from 'chokidar';
 import { build } from './build.js';
 import { loadSiteConfig } from './config.js';
-import { resolveDevRequest } from './dev-server.js';
+import {
+  claimPort,
+  portInUseMessage,
+  resolveDevRequest,
+} from './dev-server.js';
+import { createRebuildQueue } from './rebuild-queue.js';
+import { failureMessage } from './reporters/plain.js';
+import { terminalOutput } from './terminal/output.js';
+import { createDevReporter } from './reporters/dev.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -26,65 +34,23 @@ async function main(): Promise<void> {
   const distDir = resolve(projectDir, 'dist');
   const port = 3000;
   const clean = process.argv.includes('--clean');
+  const reporter = createDevReporter(terminalOutput, { projectDir });
+  const { onEvent } = reporter;
 
-  // Load config to get base_path for URL stripping
-  const siteConfig = await loadSiteConfig(projectDir);
-  const basePath = siteConfig.base_path;
-
-  // Initial build
-  console.log(
-    clean
-      ? 'Obscura dev — clean initial build…\n'
-      : 'Obscura dev — initial build…\n',
-  );
+  // Load config to get base_path for URL stripping. A config error ends dev
+  // with the same one-line message as a failed build, not a stack trace.
+  let basePath: string;
   try {
-    const result = await build(projectDir, { clean });
-    console.log(
-      `✓ Built ${String(result.pageCount)} pages in ${String(result.durationMs)}ms\n`,
-    );
+    basePath = (await loadSiteConfig(projectDir)).base_path;
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'unknown error';
-    console.error(`✗ Initial build failed: ${msg}\n`);
+    reporter.error(failureMessage(error));
+    process.exitCode = 1;
+    return;
   }
 
-  // Watch for changes
-  let rebuilding = false;
-
-  const watcher = chokidar.watch(
-    [
-      resolve(projectDir, 'site', 'content'),
-      resolve(projectDir, 'site', 'config'),
-      resolve(projectDir, 'site', 'themes'),
-      resolve(projectDir, 'themes'),
-    ],
-    {
-      ignoreInitial: true,
-      ignored: /(^|[\\/])\../,
-      awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 50 },
-    },
-  );
-
-  const rebuild = async (changedPath: string): Promise<void> => {
-    if (rebuilding) return;
-    rebuilding = true;
-    console.log(`\n↻ Change detected: ${changedPath}`);
-    try {
-      const result = await build(projectDir);
-      console.log(
-        `✓ Rebuilt ${String(result.pageCount)} pages in ${String(result.durationMs)}ms`,
-      );
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'unknown error';
-      console.error(`✗ Rebuild failed: ${msg}`);
-    }
-    rebuilding = false;
-  };
-
-  watcher.on('change', (path) => void rebuild(path));
-  watcher.on('add', (path) => void rebuild(path));
-  watcher.on('unlink', (path) => void rebuild(path));
-
-  // Static file server
+  // Static file server. The port is claimed before the initial build: a
+  // second `npm run dev` started by accident would otherwise build into the
+  // same dist/ and .cache/ as the running one, then crash.
   const server = createServer((req, res) => {
     void (async () => {
       const found = await resolveDevRequest(req.url ?? '/', basePath, distDir);
@@ -115,10 +81,50 @@ async function main(): Promise<void> {
     })();
   });
 
-  server.listen(port, () => {
-    console.log(`⦿ Serving at http://localhost:${String(port)}/`);
-    console.log('  Watching for changes… (Ctrl+C to stop)\n');
+  if ((await claimPort(server, port)) === 'in-use') {
+    reporter.error(portInUseMessage(port));
+    process.exitCode = 1;
+    return;
+  }
+
+  // Initial build
+  reporter.start(clean);
+  try {
+    reporter.finish(await build(projectDir, { clean, onEvent }), false);
+  } catch (error: unknown) {
+    reporter.fail(error, false);
+  }
+
+  // Watch for changes
+  const watcher = chokidar.watch(
+    [
+      resolve(projectDir, 'site', 'content'),
+      resolve(projectDir, 'site', 'config'),
+      resolve(projectDir, 'site', 'themes'),
+      resolve(projectDir, 'themes'),
+    ],
+    {
+      ignoreInitial: true,
+      ignored: /(^|[\\/])\../,
+      awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 50 },
+    },
+  );
+
+  const changed = createRebuildQueue(async (changedPath) => {
+    reporter.changed(changedPath);
+    try {
+      reporter.finish(await build(projectDir, { onEvent }), true);
+    } catch (error: unknown) {
+      reporter.fail(error, true);
+    }
   });
+
+  watcher.on('change', changed);
+  watcher.on('add', changed);
+  watcher.on('unlink', changed);
+
+  reporter.log(`⦿ Serving at http://localhost:${String(port)}/`);
+  reporter.log('  Watching for changes… (Ctrl+C to stop)\n');
 }
 
 void main();
