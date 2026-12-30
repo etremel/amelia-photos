@@ -13,7 +13,7 @@ Welcome to **Obscura** — a static site generator built for photographers. This
 
 You can reference any photo from your galleries inside a blog post.
 
-{{< photo "easternmeadowlarksinging" >}}
+{{< photo "eastern-meadowlark-singing" >}}
 
 The shortcode pulls in the photo as a styled card with its metadata. You can use either the bare filename slug (like above) or the full `gallery/photo` form.
 
