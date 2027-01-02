@@ -208,8 +208,8 @@ Things to know:
 
 - **Neither is private.** The pages are public, and anyone with the link can open them; search engines can find them through a post that links to them. Anything that must not be public doesn't belong on the site.
 - **Only `false` hides**, for galleries and photos alike. Leaving the field out or `listed: true` means listed. Any other value, such as an empty `listed:`, `"false"` in quotes, `no` or `0`, makes the build and `npm run validate` warn (for a gallery, the sidecar editor too), and the gallery or photo stays listed.
-- **An unlisted gallery's page** has no previous or next gallery, and its photos' pages don't link to it.
-- **A hidden photo isn't counted** in a position such as Newspaper's "Picture 3 of 12".
+- **An unlisted gallery's page** has no previous or next gallery, and its photos' pages link neither to it nor to each other.
+- **A hidden photo isn't counted** in a position such as Newspaper's "Picture 3 of 12". The links to the previous and next photo skip it, and its own page has none.
 - **A tag or location that only hidden photos have** gets no page. The photo page shows it without a link.
 - **A gallery whose photos are all hidden** shows an empty gallery page and "0 photos" on the overview.
 - **Recovery** brings back unlisted galleries, but only some hidden photos: see [`npm run recover`](cli.md#npm-run-recover----url-target-dir).
@@ -254,6 +254,7 @@ Posts, pages, the homepage text and a gallery's `index.md` are written in standa
 
 - **Not supported:** the extensions known from GitHub, such as tables, `~~strikethrough~~`, footnotes, task lists and bare web addresses as links. Write `<https://example.com>` or `[text](https://example.com)` for a link.
 - **HTML works** and is passed through unchanged, so a table can be written as `<table>`.
+- **Quotes with a source:** write a dash and the name after the closing quotation mark, on the same line or a new one: `> „Color is joy.“ — Ernst Haas`. The page shows it as you typed it, but a theme can set the name apart ([how](./theming.md#quotes)). A dash that doesn't follow a quotation mark is part of the text.
 - **Pictures:** only photos in galleries are published; the build doesn't copy other image files from `site/`. Put a picture for a post into a gallery, for example the unlisted `post-assets`, and use the [photo shortcode](#photo-shortcode).
 
 ### Photo Shortcode
@@ -322,7 +323,7 @@ title: About
 
 ### Homepage Text
 
-`site/content/pages/index.md` is special: it isn't a page of its own. Its text appears on the homepage, as an introduction in Editorial and Kiezkicker and as a note "From the editor" in Newspaper. The file is optional, and so is its frontmatter; a `title` there isn't shown.
+`site/content/pages/index.md` is special: it isn't a page of its own. Its text appears on the homepage, as an introduction in Editorial and Kiezkicker and as a note "From the editor" in Newspaper. In Boutique, it gets its own band, with the first paragraph set large. The file is optional, and so is its frontmatter; a `title` there isn't shown.
 
 ## Site Configuration
 

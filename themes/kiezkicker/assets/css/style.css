@@ -36,7 +36,7 @@
   --color-surface: #fffdf8;
   --color-text: #3f3125;
   --color-text-secondary: #6b5a48;
-  --color-text-tertiary: #7a6753;
+  --color-text-tertiary: #6b5a48;
   --color-border: #cfc5b4;
   --color-border-subtle: #e2dacb;
   --color-accent: #604734;
@@ -59,7 +59,8 @@
   --kk-paper: #f6f3ed;
   --kk-paper-light: #fffdf8;
   --kk-ink: #3f3125;
-  --kk-ink-dim: #7a6753;
+  /* dark enough to stay above WCAG AA where a letter crosses the speckle */
+  --kk-ink-dim: #6b5a48;
   --kk-brown: #604734;
   --kk-red: #e2001a;
   --kk-red-text: #c00016;
@@ -72,7 +73,7 @@
   --kk-print: #fbf9f4;
   --kk-speckle: rgba(63, 49, 32, 0.14);
   --kk-shadow-color: rgba(63, 49, 37, 0.24);
-  /* the desk the magazine lies on (wide screens only) */
+  /* the desk: around the magazine (wide screens) and in the lightbox */
   --kk-desk: #d9d3c7;
   /* the dark strip of a contact sheet (phones), the same in Flutlicht */
   --kk-contact: #16110d;
@@ -551,17 +552,25 @@ a:hover {
   /* minmax(0, …): columns may shrink below their longest word. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
-  max-width: var(--content-narrow);
 }
 
-/* The index card beside the text only from 70em: narrower, the card is
-   under ~380px, so its values wrap and the date stamp leaves the header
-   (the 21rem container query below). Below 70em it sits under the text. */
+/* Below 70em the text and the card keep a readable width; the links at the
+   end are as wide as the photo */
+@media (max-width: 69.999em) {
+  .photo-detail__body > :not(.photo-detail__nav) {
+    max-width: var(--content-narrow);
+  }
+}
+
+/* The index card beside the text only from 70em, and wider than the text:
+   many photos have no caption or a short one. There the text gets at least
+   ~435px and the card ~525px, so neither is squeezed. Below 70em the card
+   sits under the text. */
 @media (min-width: 70em) {
   .photo-detail__body {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    grid-template-rows: auto 1fr;
-    max-width: none;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--space-xl);
   }
 
   .photo-detail__title {
@@ -581,11 +590,14 @@ a:hover {
     align-self: start;
   }
 
+  /* under the caption, beside the card */
   .photo-detail__body > .photo-backlinks {
     grid-column: 1;
+    grid-row: 3;
+    align-self: start;
   }
 
-  .photo-detail__back {
+  .photo-detail__nav {
     grid-column: 1 / -1;
   }
 }
@@ -659,8 +671,6 @@ a:hover {
 
 .photo-backlinks {
   margin-top: var(--space-xl);
-  padding-top: var(--space-lg);
-  border-top: 1px solid var(--color-border);
 }
 
 .photo-backlinks__title {
@@ -699,19 +709,34 @@ a:hover {
   background-size: 100% 1px;
 }
 
-.photo-detail__back {
+/* Back to the gallery on the left, the photos next to this one on the right.
+   Always one line: a long gallery title wraps in its own space. */
+.photo-detail__nav {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-lg);
   grid-column: 1 / -1;
-  margin-top: var(--space-lg);
-  padding-top: var(--space-lg);
-  border-top: 1px solid var(--color-border-subtle);
+  margin-top: var(--space-xl);
 }
 
-.photo-detail__back a {
+.photo-detail__siblings {
+  display: flex;
+  flex: none;
+  gap: var(--space-lg);
+}
+
+.photo-detail__nav a,
+.kk-post-back a {
+  /* As a flex item, text only shrinks below its longest word with this */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
 
-.photo-detail__back a:hover {
+.photo-detail__nav a:hover,
+.kk-post-back a:hover {
   color: var(--color-text);
 }
 
@@ -2127,8 +2152,29 @@ body {
   color: var(--kk-ink-dim);
 }
 
+.site-footer__inner {
+  font-size: var(--font-size-sm);
+}
+
+/* The signal red of the stickers, in both modes. Keyboard focus, which stays
+   on the link, gets the red that small text can be read in. */
+.site-footer a:focus-visible {
+  color: var(--kk-red-text);
+}
+
+.site-footer a:hover {
+  color: var(--kk-red);
+}
+
 .kk-footer__zine {
   font-family: var(--kk-font-type);
+}
+
+/* On phones the version, which can be long, and the motto get a line each */
+@media (max-width: 47.999em) {
+  .kk-footer__motto {
+    display: block;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -2172,8 +2218,8 @@ body {
   color: #f4f4f4;
   font-family: var(--kk-font-body);
   font-weight: 700;
-  font-size: 0.78rem;
-  letter-spacing: 0.16em;
+  font-size: 0.85rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   line-height: 1.35;
   padding: 0.2em 0.7em 0.15em;
@@ -2191,7 +2237,8 @@ body {
 .kk-label--brown {
   background: #604734;
   color: #f6f3ed;
-  font-size: 0.68rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
 }
 
 /* Die-cut sticker */
@@ -2231,6 +2278,12 @@ body {
   border-color: #604734;
   border-radius: 4px;
 }
+
+/* Hovering lifts a sticker, its text keeps its colour (the general a:hover
+   would turn it dark on red and brown) */
+a.kk-sticker:hover { color: var(--kk-ink); }
+a.kk-sticker--red:hover { color: var(--kk-on-red); }
+a.kk-sticker--brown:hover { color: #f6f3ed; }
 
 a.kk-sticker:hover,
 a.kk-sticker:focus-visible {
@@ -2451,7 +2504,15 @@ a.kk-sticker:focus-visible {
   }
 }
 
-/* Contents teaser: "01 Hafenkante · 24 photos" */
+/* Contents teaser: "01 Hafenkante · 24 photos". Phones show every gallery
+   with its cover (see the phone block below), wider screens three lines. */
+@media (min-width: 48em) {
+  .kk-contents__cover,
+  .kk-contents__item--more {
+    display: none;
+  }
+}
+
 .kk-contents {
   list-style: none;
   margin: var(--space-lg) 0 0;
@@ -2541,7 +2602,7 @@ a.kk-sticker:focus-visible {
 
 /* --------------------------------------------------------------------------
    Pasted-in thumbnails
-   Paper with a hard shadow, two strips of tape, label-maker captions. The
+   Paper with a hard shadow, tape or staples, label-maker captions. The
    paper tilts a little; the photo inside is never transformed or filtered.
    -------------------------------------------------------------------------- */
 
@@ -2583,10 +2644,16 @@ a.kk-sticker:focus-visible {
   transform: rotate(-0.3deg);
 }
 
+/* Five tilts, and seven turns of tape and staples (below): neither number is
+   a multiple of the two or three columns, so nothing lines up in a column,
+   and a gallery only repeats itself after 35 photos. By position, not
+   random: the same gallery looks the same on every visit. */
 @media (min-width: 40em) {
-  .gallery-item.kk-thumb:nth-child(3n + 1) { transform: rotate(-1.6deg); }
-  .gallery-item.kk-thumb:nth-child(3n + 2) { transform: rotate(1.1deg); }
-  .gallery-item.kk-thumb:nth-child(3n) { transform: rotate(-0.6deg); }
+  .gallery-item.kk-thumb:nth-child(5n + 1) { transform: rotate(-1.6deg); }
+  .gallery-item.kk-thumb:nth-child(5n + 2) { transform: rotate(1.1deg); }
+  .gallery-item.kk-thumb:nth-child(5n + 3) { transform: rotate(-0.5deg); }
+  .gallery-item.kk-thumb:nth-child(5n + 4) { transform: rotate(1.7deg); }
+  .gallery-item.kk-thumb:nth-child(5n) { transform: rotate(-1deg); }
 }
 
 /* Straighten on hover: a desktop extra, nothing depends on it */
@@ -2603,28 +2670,129 @@ a.kk-sticker:focus-visible {
   outline-offset: 3px;
 }
 
+/* What holds a print: strips of clear tape or two staples, set a little
+   differently each time, as if done by hand. Seven turns, so with two or three
+   columns nothing lines up. Tape reaches at most 16px over the paper, half the
+   space between two columns: neighbours never touch. Not on phones, where the
+   prints are frames on a contact sheet. */
 .gallery-item.kk-thumb::before,
 .gallery-item.kk-thumb::after {
   content: '';
   position: absolute;
   z-index: 1;
-  top: -0.75rem;
-  width: 4.5rem;
-  height: 1.35rem;
-  background: var(--kk-tape);
-  border-left: 1px dashed var(--kk-shadow-color);
-  border-right: 1px dashed var(--kk-shadow-color);
   pointer-events: none;
 }
 
-.gallery-item.kk-thumb::before {
-  left: 1rem;
-  transform: rotate(-5deg);
-}
+@media (min-width: 48em) {
+  /* Clear tape: two strips along the top, unless a turn below says otherwise */
+  .gallery-item.kk-thumb::before,
+  .gallery-item.kk-thumb::after {
+    top: -0.75rem;
+    width: 4.5rem;
+    height: 1.35rem;
+    background: var(--kk-tape);
+    border-left: 1px dashed var(--kk-shadow-color);
+    border-right: 1px dashed var(--kk-shadow-color);
+  }
 
-.gallery-item.kk-thumb::after {
-  right: 1rem;
-  transform: rotate(4deg);
+  .gallery-item.kk-thumb::before {
+    left: 1rem;
+    transform: rotate(-5deg);
+  }
+
+  .gallery-item.kk-thumb::after {
+    right: 1rem;
+    transform: rotate(4deg);
+  }
+
+  /* 3rd and 6th: the same two strips, tilted and placed differently */
+  .gallery-item.kk-thumb:nth-child(7n + 3)::before {
+    left: 1.6rem;
+    transform: rotate(3deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 3)::after {
+    right: 0.7rem;
+    transform: rotate(-6deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 6)::before {
+    left: 0.6rem;
+    transform: rotate(-8deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 6)::after {
+    right: 1.9rem;
+    transform: rotate(-2deg);
+  }
+
+  /* 4th: one long strip in the middle */
+  .gallery-item.kk-thumb:nth-child(7n + 4)::before {
+    left: calc(50% - 3.25rem);
+    width: 6.5rem;
+    transform: rotate(-2deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 4)::after {
+    content: none;
+  }
+
+  /* 2nd and 5th: two staples, drawings in assets/images/ */
+  .gallery-item.kk-thumb:nth-child(7n + 2)::before,
+  .gallery-item.kk-thumb:nth-child(7n + 2)::after,
+  .gallery-item.kk-thumb:nth-child(7n + 5)::before,
+  .gallery-item.kk-thumb:nth-child(7n + 5)::after {
+    width: 60px;
+    height: 36px;
+    border: 0;
+    background: center / 100% 100% no-repeat;
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 2)::before {
+    top: -3px;
+    left: -14px;
+    background-image: url('../images/staple-1.svg');
+    transform: rotate(-56deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 2)::after {
+    top: -9px;
+    right: -7px;
+    background-image: url('../images/staple-2.svg');
+    transform: rotate(29deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 5)::before {
+    top: -9px;
+    left: -6px;
+    background-image: url('../images/staple-2.svg');
+    transform: rotate(-24deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n + 5)::after {
+    top: -2px;
+    right: -15px;
+    background-image: url('../images/staple-1.svg');
+    transform: rotate(58deg);
+  }
+
+  /* 7th: a strip across each top corner */
+  .gallery-item.kk-thumb:nth-child(7n)::before,
+  .gallery-item.kk-thumb:nth-child(7n)::after {
+    top: -0.35rem;
+    width: 4rem;
+    height: 1.2rem;
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n)::before {
+    left: -1.1rem;
+    transform: rotate(-42deg);
+  }
+
+  .gallery-item.kk-thumb:nth-child(7n)::after {
+    right: -1.1rem;
+    transform: rotate(39deg);
+  }
 }
 
 .kk-thumb__inner {
@@ -3056,6 +3224,86 @@ a.kk-sticker:focus-visible {
   border-bottom: 2px solid var(--kk-ink);
 }
 
+/* The line stays close to the word; the area to tap is 44px high and a little
+   wider than the word, so that "Next" gets its 44px too */
+.photo-detail__nav .kk-arrow-link,
+.kk-post-back .kk-arrow-link {
+  position: relative;
+}
+
+.photo-detail__nav .kk-arrow-link::after,
+.kk-post-back .kk-arrow-link::after {
+  content: '';
+  position: absolute;
+  inset: 50% -0.45rem auto;
+  height: 2.75rem;
+  translate: 0 -50%;
+}
+
+/* On phones, previous and next are two cut-out arrows, made like the X of the
+   menu; the words are still read out by screen readers */
+.kk-turn {
+  display: none;
+}
+
+@media (max-width: 47.999em) {
+  .photo-detail__nav {
+    align-items: center;
+    gap: var(--space-md);
+  }
+
+  /* Two lines at most: the gallery page has the whole title, and screen
+     readers still read it out */
+  .photo-detail__label {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .photo-detail__siblings .kk-arrow-link {
+    border: 0;
+  }
+
+  .photo-detail__siblings .kk-turn {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    background: var(--kk-ink);
+    box-shadow: 3px 3px 0 var(--kk-red);
+    color: var(--kk-paper);
+    font-family: var(--kk-font-head);
+    font-size: 1.3rem;
+    line-height: 1;
+    transform: rotate(-4deg);
+  }
+
+  .photo-detail__siblings [rel='next'] .kk-turn {
+    transform: rotate(3deg);
+  }
+
+  .photo-detail__siblings .photo-detail__word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .photo-detail__siblings {
+    gap: 1rem;
+    /* room for the red shadow of the last one */
+    padding-right: 3px;
+  }
+}
+
+.kk-post-back {
+  margin-top: var(--space-xl);
+}
+
 .kk-arrow {
   display: inline-block;
   font-family: var(--kk-font-head);
@@ -3124,7 +3372,7 @@ a.tag.kk-sticker--brown:hover {
 
 .kk-sticker__count {
   font-family: var(--kk-font-type);
-  font-size: 0.7em;
+  font-size: 0.8em;
 }
 
 @media (hover: hover) {
@@ -3548,6 +3796,7 @@ a.tag.kk-sticker--brown:hover {
 
 .photo-card__meta {
   font-family: var(--kk-font-type);
+  font-size: var(--font-size-sm);
   color: var(--kk-ink-dim);
   white-space: normal;
 }
@@ -3839,10 +4088,179 @@ main:has(.kk-offside) > .content {
     outline-offset: -3px;
   }
 
-  /* Cover: the photo runs edge to edge, bare; the cut-outs become one
-     typed caption line in the text column, and the NEU! sticker goes */
-  .kk-cover__hero {
+  /* Cover: title, photo, homepage text, galleries, recent shots. The text
+     stands outside the cover in the HTML, so the cover's box dissolves and
+     its parts are ordered together with the text. Each part brings its own
+     side margin. The Tab key still follows the HTML: galleries, then text. */
+  main:has(> .kk-cover) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .kk-cover {
+    display: contents;
+  }
+
+  .kk-cover ~ .homepage-intro {
+    width: 100%;
+    padding-bottom: var(--space-xl);
+  }
+
+  .kk-contents {
+    order: 1;
+  }
+
+  .kk-cover ~ .content {
+    order: 2;
+    padding-top: 0;
+  }
+
+  /* The title as wide as the column: a letter of Anton is about 0.5em wide,
+     the "!" less. --kk-letters comes from the template. Titles that don't
+     fit at 3rem wrap. */
+  .kk-masthead {
+    margin: var(--space-md) var(--space-lg) 0;
+    padding-bottom: 0.3rem;
+    gap: 0;
+  }
+
+  .kk-masthead__name {
+    flex: 1 0 100%;
+    font-size: clamp(3rem, calc((100vw - 3rem) / (var(--kk-letters) * 0.5 + 0.4)), 9.5rem);
+    line-height: 1.06;
+  }
+
+  .kk-subline {
+    margin: 0.35rem var(--space-lg) var(--space-md);
+  }
+
+  /* Galleries: taped prints in a zigzag, each tucked under the next, with
+     the number and the count in the gap and the title on a cut-out strip.
+     The double line above runs from edge to edge, like the one before the
+     recent shots. */
+  .kk-contents {
+    gap: 0;
+    margin: 0;
+    /* on a phone held sideways the prints stay a 30rem column */
+    padding: calc(var(--space-xl) + 0.6rem) max(var(--space-lg), calc(50% - 15rem)) var(--space-xl);
+    border-top: 3px double var(--kk-ink);
+  }
+
+  .kk-contents__item + .kk-contents__item {
+    margin-top: -1.1rem;
+  }
+
+  .kk-contents__item a {
+    position: relative;
+    display: grid;
+    grid-template: 'cover num' 1fr 'cover count' 1fr / 70% minmax(0, 1fr);
+    gap: 0;
+    border: 0;
+    padding: 0;
+    text-align: center;
+  }
+
+  .kk-contents__item:nth-child(even) a {
+    grid-template: 'num cover' 1fr 'count cover' 1fr / minmax(0, 1fr) 70%;
+  }
+
+  .kk-contents__cover {
+    position: relative;
+    grid-area: cover;
+    padding: 0.4rem;
+    background: var(--kk-print);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 4px 5px 0 var(--kk-shadow-color);
+    transform: rotate(-1.6deg);
+  }
+
+  .kk-contents__item:nth-child(even) .kk-contents__cover {
+    transform: rotate(1.3deg);
+  }
+
+  .kk-contents__item:nth-child(3n) .kk-contents__cover {
+    transform: rotate(-0.7deg);
+  }
+
+  /* a gallery without photos: an empty print */
+  .kk-contents__cover:empty {
+    aspect-ratio: 3 / 2;
+  }
+
+  .kk-contents__cover img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .kk-contents__cover::before {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    top: -0.6rem;
+    left: calc(50% - 2.1rem);
+    width: 4.2rem;
+    height: 1.25rem;
+    background: var(--kk-tape-strong);
+    border-inline: 1px dashed var(--kk-tape-edge);
+    transform: rotate(-3deg);
+  }
+
+  .kk-contents__num {
+    grid-area: num;
+    align-self: end;
+    font-size: clamp(2.6rem, 14vw, 3.4rem);
+    line-height: 1.1;
+  }
+
+  /* the margin keeps it clear of the next print's title strip */
+  .kk-contents__count {
+    grid-area: count;
+    align-self: start;
+    margin-bottom: 2.2rem;
+    padding-inline: 0.3rem;
+    font-size: 0.85rem;
+    line-height: 1.3;
+  }
+
+  .kk-contents__title {
+    position: absolute;
+    z-index: 2;
+    bottom: 0.9rem;
+    left: -0.5rem;
+    /* no wider than the print, so a long title never covers the count */
+    max-width: calc(70% + 0.5rem);
+    padding: 0.15em 0.5em 0.2em;
+    background: var(--kk-ink);
+    color: var(--kk-paper);
+    box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.3);
+    font-family: var(--kk-font-head);
+    font-weight: 400;
+    font-size: clamp(1.05rem, 5.3vw, 1.3rem);
+    line-height: 1.2;
+    text-align: left;
+    text-transform: uppercase;
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    transform: rotate(-1.5deg);
+  }
+
+  .kk-contents__item:nth-child(even) .kk-contents__title {
+    right: -0.5rem;
+    left: auto;
+    transform: rotate(1.2deg);
+  }
+
+  /* the line before the recent shots, from edge to edge */
+  .recent-shots__header {
     margin-inline: calc(-1 * var(--space-lg));
+    padding-inline: var(--space-lg);
+  }
+
+  /* The photo runs edge to edge, bare; the cut-outs become a typed
+     caption in the text column, title above place and year, and the NEU!
+     sticker goes */
+  .kk-cover__hero {
+    margin: 0 0 var(--space-lg);
   }
 
   .kk-cover .hero__image {
@@ -3879,12 +4297,10 @@ main:has(.kk-offside) > .content {
     transform: none;
   }
 
+  /* place and year on a line of their own */
   .kk-cover__headline .kk-cut--light {
+    display: block;
     color: var(--kk-ink-dim);
-  }
-
-  .kk-cover__headline .kk-cut--light::before {
-    content: ' · ';
   }
 
   /* Photo page: the photo bare with one strip of tape; the index card
@@ -3968,5 +4384,27 @@ main:has(.kk-offside) > .content {
   .kk-posts .kk-sticker {
     transform: none;
     box-shadow: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion
+   Everything is in its final state at once: the menu, the marker, a print
+   that straightens under the mouse. What is set at an angle stays so.
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }

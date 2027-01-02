@@ -193,7 +193,7 @@ describe('kiezkicker theme', () => {
       expect($('header .site-title__subtitle .kk-ransom__l').length).toBe(0);
     }, 60_000);
 
-    it('lists the first three listed galleries on the cover', async () => {
+    it('lists every listed gallery, the ones after the third only for phones', async () => {
       const site = await buildKk({
         prepare: async (dir) => {
           for (const slug of ['g2', 'g3', 'g4']) await addGallery(dir, slug);
@@ -201,7 +201,12 @@ describe('kiezkicker theme', () => {
       });
       const $ = await page(site, 'index.html');
       const items = $('.kk-contents__item');
-      expect(items.length).toBe(3);
+      expect(items.length).toBe(4);
+      expect(
+        items
+          .map((_, el) => String($(el).hasClass('kk-contents__item--more')))
+          .get(),
+      ).toEqual(['false', 'false', 'false', 'true']);
       const hrefs = items.map((_, el) => $(el).find('a').attr('href')).get();
       expect(hrefs[0]).toMatch(/\/photography\/test-gallery\/$/u);
       expect(hrefs[1]).toMatch(/\/photography\/g2\/$/u);
@@ -210,10 +215,52 @@ describe('kiezkicker theme', () => {
         items
           .map((_, el) => $(el).find('.kk-contents__num').text().trim())
           .get(),
-      ).toEqual(['01', '02', '03']);
+      ).toEqual(['01', '02', '03', '04']);
       expect(items.first().find('.kk-contents__count').text().trim()).toBe(
         '1 photo',
       );
+      // wider screens hide the covers and the fourth gallery
+      const css = await kkCss(site);
+      expect(mediaBlocks(css, '@media (min-width: 48em) {')).toMatch(
+        /\.kk-contents__cover,\s*\.kk-contents__item--more\s*\{\s*display:\s*none/u,
+      );
+    }, 60_000);
+
+    it('gives every gallery a cover that waits until it is needed', async () => {
+      const site = await buildKk({
+        prepare: async (dir) => {
+          await appendFile(
+            resolve(dir, 'site', 'config', 'galleries.yaml'),
+            '  - slug: empty\n    title: Empty\n    listed: true\n',
+          );
+        },
+      });
+      const $ = await page(site, 'index.html');
+      const img = $('.kk-contents__cover').first().find('img');
+      // hidden on wider screens: lazy, so they don't load it
+      expect(img.attr('loading')).toBe('lazy');
+      // the title beside it says what it is
+      expect(img.attr('alt')).toBe('');
+      const file = await sharp(
+        resolve(site.distDir, `.${decodeURI(img.attr('src') ?? '')}`),
+      ).metadata();
+      expect(img.attr('width')).toBe(String(file.width));
+      expect(img.attr('height')).toBe(String(file.height));
+      // a gallery without photos gets an empty print (":empty" in the CSS)
+      expect($('.kk-contents__cover').length).toBe(2);
+      expect($('.kk-contents__cover').last().html()).toBe('');
+    }, 60_000);
+
+    it('tells the CSS how wide the title is, M and W counting more', async () => {
+      const style = async (title: string): Promise<string | undefined> => {
+        const $ = await page(
+          await buildKk({ siteYaml: { title } }),
+          'index.html',
+        );
+        return $('.kk-masthead__name').attr('style');
+      };
+      expect(await style('Obscura')).toBe('--kk-letters: 7');
+      expect(await style('Wow')).toBe('--kk-letters: 3.8');
     }, 60_000);
 
     it('shows only existing galleries when fewer than three are listed', async () => {
@@ -313,6 +360,42 @@ describe('kiezkicker theme', () => {
         expect(thumbs.first().attr(attr), attr).toBeTruthy();
       }
     }, 60_000);
+
+    it('holds the prints in ways that never line up in a column', async () => {
+      const site = await buildKk();
+      const css = await readFile(
+        resolve(site.distDir, 'assets', 'theme', 'css', 'style.css'),
+        'utf-8',
+      );
+      // the cycles share no factor with two or three columns
+      const cycles = [
+        ...css.matchAll(/\.gallery-item\.kk-thumb:nth-child\((\d+)n/gu),
+      ].map((m) => Number(m[1]));
+      expect(new Set(cycles)).toEqual(new Set([3, 5, 7]));
+      // the old three-step tilt is only the fallback below two columns
+      const wide = css.slice(css.indexOf('/* Five tilts'));
+      expect(wide).not.toMatch(/kk-thumb:nth-child\(3n/u);
+      // the staples are drawings that ship with the theme; the tape is CSS
+      const drawings = [
+        ...css.matchAll(
+          /kk-thumb:nth-child\(7n[^{]*\{[^}]*url\('\.\.\/images\/([\w-]+\.svg)'\)/gu,
+        ),
+      ].map((m) => String(m[1]));
+      expect(new Set(drawings)).toEqual(
+        new Set(['staple-1.svg', 'staple-2.svg']),
+      );
+      // only clear tape: anything opaque makes the gallery restless
+      const prints = css.slice(
+        css.indexOf('/* What holds a print'),
+        css.indexOf('.kk-thumb__inner {'),
+      );
+      expect(prints).toContain('background: var(--kk-tape);');
+      expect(prints).not.toContain('--kk-tape-strong');
+      const shipped = await readdir(
+        resolve(site.distDir, 'assets', 'theme', 'images'),
+      );
+      expect(shipped).toEqual(expect.arrayContaining([...new Set(drawings)]));
+    });
 
     it('reserves the thumbnail space before the photo loads', async () => {
       // Without a known size, masonry measures empty cards first and the
@@ -431,13 +514,12 @@ describe('kiezkicker theme', () => {
     }, 60_000);
 
     it('keeps the card under the text until the screen is 70em wide', async () => {
-      // Beside the text the card needs about 380px, or its values wrap and
-      // the stamp leaves the header: on a tablet in portrait (820px) it got
-      // 280px, at 1024px still 355px.
+      // Side by side, the card is the wider one (many photos have no caption),
+      // and the text still needs a readable width: below 70em they stack.
       const css = await kkCss(await buildKk());
       const wide = mediaBlocks(css, '@media (min-width: 70em) {');
       expect(wide).toMatch(
-        /\.photo-detail__body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 3fr\) minmax\(0, 2fr\)/u,
+        /\.photo-detail__body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 5fr\) minmax\(0, 6fr\)/u,
       );
       expect(wide).toMatch(
         /\.photo-detail__body > \.kk-card\s*\{[^}]*grid-column:\s*2/u,
@@ -539,8 +621,8 @@ describe('kiezkicker theme', () => {
           ''
         );
       };
-      expect(last(lightbox, '.pswp-caption__title')).toMatch(
-        /background:\s*var\(--kk-red\)/u,
+      expect(lightbox).toMatch(
+        /\.pswp-caption__title\s*\{[^}]*background:\s*var\(--kk-red\)/u,
       );
       expect(last(style, '.photo-detail__title')).toMatch(
         /color:\s*var\(--kk-red/u,
@@ -1056,6 +1138,28 @@ describe('kiezkicker theme', () => {
       ).toBe(1);
     }, 60_000);
 
+    it('keeps the text colour of a sticker on hover', async () => {
+      // the general a:hover is dark brown in light mode: unreadable on red
+      const css = await kkCss(await buildKk());
+      for (const [sticker, colour] of [
+        ['a.kk-sticker', 'var(--kk-ink)'],
+        ['a.kk-sticker--red', 'var(--kk-on-red)'],
+        ['a.kk-sticker--brown', '#f6f3ed'],
+      ] as const) {
+        expect(css).toContain(`${sticker}:hover { color: ${colour}; }`);
+      }
+    }, 60_000);
+
+    it('turns footer links and social icons signal red on hover', async () => {
+      const css = await kkCss(await buildKk());
+      expect(css).toMatch(
+        /\.site-footer a:hover\s*\{\s*color:\s*var\(--kk-red\)/u,
+      );
+      expect(css).toMatch(
+        /\.site-footer a:focus-visible\s*\{\s*color:\s*var\(--kk-red-text\)/u,
+      );
+    }, 60_000);
+
     it('renders the location index as a sticker wall', async () => {
       await checkWall(await buildKk(), 'locations/index.html', 'locations');
     }, 60_000);
@@ -1486,6 +1590,26 @@ describe('phones: quiet zine, contact sheets', () => {
     );
   }, 60_000);
 
+  it('puts the homepage text before the galleries on phones only', async () => {
+    const css = await kkCss(await site());
+    const phone = phoneCss(css);
+    // the cover's parts are ordered together with the text beside it
+    expect(phone).toMatch(
+      /main:has\(> \.kk-cover\)\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/u,
+    );
+    expect(phone).toMatch(/\.kk-cover\s*\{\s*display:\s*contents/u);
+    expect(phone).toMatch(/\.kk-contents\s*\{\s*order:\s*1/u);
+    expect(phone).toMatch(/\.kk-cover ~ \.content\s*\{\s*order:\s*2/u);
+    expect(outsidePhone(css)).not.toMatch(/\.kk-cover\s*\{[^}]*contents/u);
+    // double lines from edge to edge: above the galleries and the recent shots
+    expect(phone).toMatch(
+      /\.kk-contents\s*\{[^}]*margin:\s*0;[^}]*border-top:\s*3px double/u,
+    );
+    expect(phone).toMatch(
+      /\.recent-shots__header\s*\{[^}]*margin-inline:\s*calc\(-1 \* var\(--space-lg\)\)/u,
+    );
+  }, 60_000);
+
   it('edges the contact sheet like a strip of film', async () => {
     const css = await kkCss(await site());
     const phone = phoneCss(css);
@@ -1558,8 +1682,9 @@ describe('phones: quiet zine, contact sheets', () => {
 
   it('sets the cover hero edge to edge with a typed caption on phones', async () => {
     const phone = phoneCss(await kkCss(await site()));
+    // the cover's box, and with it its side padding, is gone on phones
     expect(phone).toMatch(
-      /\.kk-cover__hero\s*\{[^}]*margin-inline:\s*calc\(-1 \* var\(--space-lg\)\)/u,
+      /\.kk-cover__hero\s*\{[^}]*margin:\s*0 0 var\(--space-lg\)/u,
     );
     expect(phone).toMatch(
       /\.kk-cover \.hero__image\s*\{[^}]*border:\s*0;[^}]*box-shadow:\s*none/u,
@@ -1568,8 +1693,8 @@ describe('phones: quiet zine, contact sheets', () => {
     expect(phone).toMatch(
       /\.kk-cover__new,\s*\.kk-subline__price\s*\{[^}]*display:\s*none/u,
     );
-    // the two cut-outs become one typewritten line, centred under the
-    // full-width photo
+    // the two cut-outs become a typewritten caption, centred under the
+    // full-width photo: the title, then place and year on their own line
     expect(phone).toMatch(
       /\.kk-cover__headline\s*\{[^}]*display:\s*block;[^}]*padding-inline:\s*var\(--space-lg\);[^}]*text-align:\s*center/u,
     );
@@ -1577,7 +1702,7 @@ describe('phones: quiet zine, contact sheets', () => {
       /\.kk-cover__headline \.kk-cut\s*\{[^}]*font-family:\s*var\(--kk-font-type\)[^}]*background:\s*none[^}]*transform:\s*none/u,
     );
     expect(phone).toMatch(
-      /\.kk-cover__headline \.kk-cut--light::before\s*\{[^}]*content:\s*' · '/u,
+      /\.kk-cover__headline \.kk-cut--light\s*\{[^}]*display:\s*block/u,
     );
     // the intro keeps the author's highlights
     expect(phone).not.toMatch(/\.homepage-intro u\s*\{/u);
@@ -1647,6 +1772,20 @@ describe('phones: quiet zine, contact sheets', () => {
       /\.kk-lead \.kk-sticker,\s*\.kk-posts \.kk-sticker\s*\{[^}]*transform:\s*none;[^}]*box-shadow:\s*none/u,
     );
   }, 60_000);
+});
+
+describe('reduced motion', () => {
+  it('shows everything in its final state at once (obscura-bp5z)', async () => {
+    const css = mediaBlocks(
+      await kkCss(await buildKk()),
+      '@media (prefers-reduced-motion: reduce) {',
+    );
+    expect(css).toMatch(/html \{\s*scroll-behavior: auto/u);
+    for (const kind of ['animation', 'transition']) {
+      expect(css).toContain(`${kind}-duration: 0.01ms !important`);
+      expect(css).toContain(`${kind}-delay: 0s !important`);
+    }
+  });
 });
 
 describe('tags without a page', () => {

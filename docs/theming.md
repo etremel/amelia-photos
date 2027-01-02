@@ -16,7 +16,7 @@ Only the active theme's `templates/` folder is searched: a theme must bring ever
 
 ## Built-in Themes
 
-Obscura ships with three themes. Switch between them with one line in `site/config/site.yaml`. Each theme describes itself in a `README.md` in its folder: what it looks like, which custom properties to tweak, and its tests.
+Obscura ships with four themes. Switch between them with one line in `site/config/site.yaml`. Each theme describes itself in a `README.md` in its folder: what it looks like, which custom properties to tweak, and its tests.
 
 ### Editorial (default)
 
@@ -49,6 +49,16 @@ theme: newspaper
 ![The Newspaper front page: a masthead with the site title and its tagline over a dateline between double rules, the hero photo as the lead story with headline and standfirst, and "In this edition" in a side column](assets/newspaper-01.jpg)
 
 A classical broadsheet set in type: warm newsprint, press ink, heavy serif headlines, double rules and a press-red accent, with small monospace labels. The front page has a masthead and a lead photo, the journal reads like a newspaper's pages with drop caps and pull quotes, and the dark mode is the paper's Late Edition. Galleries are printed as picture spreads: blocks of six photos in a large and a small row, numbered, with a captions block under each. Every page also works without photo titles: captions fall back to place and date. Photos are never filtered, and the fonts ship with the theme. More in its [README](../themes/newspaper/README.md).
+
+### Boutique
+
+```yaml
+theme: boutique
+```
+
+![The Boutique homepage: a landscape photo and an upright one side by side across the whole width, uncropped, and below them on black the site title in heavy, narrow type and a yellow button](assets/boutique-01.jpg)
+
+A poster: very large, narrow headlines, calm full-width bands in white, grey and black, and a film-box yellow used sparingly. Photos are never cropped, except in the blog overview: galleries set them in rows of equal height, whatever their shape. This is the only layout, so `gallery_default_layout` and `layout` don't apply. With a mouse, title and place appear on the photo; on touch screens they stand below it. Photo page and lightbox show the photo on black, in light mode too. The font ships with the theme. More in its [README](../themes/boutique/README.md).
 
 ## Switching Themes
 
@@ -157,7 +167,7 @@ Link a tag or location only when its page exists, both on photo pages and for po
 {% if (photo.metadata.location | slugifylocation) in location_page_slugs %}<a href="{{ ('/locations/' + (photo.metadata.location | slugifylocation) + '/') | url }}">{{ photo.metadata.location }}</a>{% else %}{{ photo.metadata.location }}{% endif %}
 ```
 
-On photo pages, the built-in themes show a tag without a page muted (`tag--no-page`, no hover) and a location without a page as plain text; Newspaper shows post tags without a page as a plain `<span class="tag">`. A theme that always links them links hidden photos to pages that don't exist.
+On photo pages, the built-in themes show a tag without a page muted (`tag--no-page`, no hover) and a location without a page as plain text; Editorial, Newspaper and Boutique show post tags without a page as a plain `<span class="tag">`. A theme that always links them links hidden photos to pages that don't exist.
 
 What each template gets on top of that is listed under [Page-Specific Variables](#page-specific-variables).
 
@@ -227,7 +237,7 @@ The lightbox reads its field list from the `data-lightbox-fields` attribute on t
 
 | Template | Variables |
 |---|---|
-| `homepage.html` | `hero` (an [entry](#objects), or not set when there is no suitable photo), `recent_photos` (entries, newest first), `galleries`, `recent_posts` (the five newest posts), `homepage_content` (HTML of the [homepage text](./content-model.md#homepage-text), if any) |
+| `homepage.html` | `hero` (an [entry](#objects), or not set when there is no suitable photo), `hero_second` (an entry for a photo beside it; not set when `hero_image` names a single photo or there is no suitable one), `recent_photos` (entries, newest first), `galleries`, `recent_posts` (the five newest posts), `homepage_content` (HTML of the [homepage text](./content-model.md#homepage-text), if any) |
 | `gallery-index.html` | `galleries`, `gallery_index_content` (HTML of `site/content/photos/index.md`, if any) |
 | `gallery.html` | `gallery`, `galleries` |
 | `photo.html` | `photo`, `gallery`, `back_links` (the posts that show this photo) |
@@ -244,7 +254,7 @@ The lightbox reads its field list from the `data-lightbox-fields` attribute on t
 
 `galleries` are the listed galleries in the order of `galleries.yaml`. Only in `sitemap.xml` they are all galleries: list a gallery's own page there only when `gallery.listed` is true.
 
-`post_photos` holds, for each post, by slug, the first photo embedded in it (the one used as its social preview image), or `null`. Kiezkicker and Newspaper show it on the lead story; a theme can ignore it.
+`post_photos` holds, for each post, by slug, the first photo embedded in it (the one used as its social preview image), or `null`. Kiezkicker and Newspaper show it on the lead story, Boutique on every post of the blog index; a theme can ignore it.
 
 In `gallery.html`, `galleries` is the same list the gallery index gets. A theme can use it to number galleries or link the previous and next one (Newspaper does), or ignore it. Unlisted galleries get a page too, but they aren't in `galleries`, so their page has no previous or next gallery.
 
@@ -263,6 +273,13 @@ The fields of the objects above. `src/types.ts` is the source of truth.
 
 HTML such as `renderedContent` and `homepage_content` needs the `safe_html` filter, or it shows up as text. Paths such as `variants[0].path` need `url`.
 
+#### Quotes
+
+Inside the `<blockquote>` of a Markdown text, the parts of a quote have classes. Without styles for them, the quote looks as it was typed.
+
+- `.quote-text`: the text of a paragraph. An inline element, so a background can follow the lines. A paragraph with a photo has none
+- `.quote-dash` and `.quote-source`: the dash and the name after the closing quotation mark, if there is a source (see [Markdown](./content-model.md#markdown)). Hide the dash if the source gets its own line
+
 #### Hidden photos
 
 A photo with `listed: false` in its sidecar is in no list (see [Unlisted galleries and hidden photos](./content-model.md#unlisted-galleries-and-hidden-photos)). Obscura does the work, so a theme needs nothing for the lists:
@@ -278,7 +295,7 @@ These rules apply to every theme, built-in or custom. `npm test` checks the test
 
 How built-in themes are tested:
 
-- **Shared checks, for every theme:** `test/theme-contract.test.ts` and the recovery round trip in `test/recover/roundtrip.test.ts` find the built-in themes through their `manifest.yaml`, so a new theme is checked without writing a test. They check that all required templates exist and the build succeeds, that every sitemap URL renders, the generator and viewport tags on every page, the site language on every page and in the feed, that long words may break (`overflow-wrap` on `body`), that the photo page's photo and the photos in posts carry their size, that no requests go to third parties, relative asset URLs in the CSS, that sidecar text can't break out of the photo page's JSON-LD script, the recovery hooks on every page type, and that `npm run recover` rebuilds the site.
+- **Shared checks, for every theme:** `test/theme-contract.test.ts` and the recovery round trip in `test/recover/roundtrip.test.ts` find the built-in themes through their `manifest.yaml`, so a new theme is checked without writing a test. They check that all required templates exist and the build succeeds, that every sitemap URL renders, the generator and viewport tags on every page, the site language on every page and in the feed, that long words may break (`overflow-wrap` on `body`), that the photo page's photo and the photos in posts carry their size, that no requests go to third parties, relative asset URLs in the CSS, that sidecar text can't break out of the photo page's JSON-LD script, the recovery hooks on every page type, that the lightbox has a name and announces each photo, that it leaves clicks with Cmd, Ctrl, Shift or Alt to the browser, that a photo page links to the previous and next photo (never to hidden photos or from unlisted galleries) and a post to all posts, and that `npm run recover` rebuilds the site.
 - **Theme-specific tests, in the theme's folder:** each built-in theme keeps the tests that hold for it alone in `themes/<name>/tests/`, like Kiezkicker's phone layout, menu, lightbox caption and scripts, or Editorial's subtitle in the header. `npm test`, the type check, lint and format cover them like `test/`. Core behaviour that merely renders through the default theme stays in `test/`. The theme contract also checks that every built-in theme has a `README.md`, keeps its tests in `tests/`, and ships neither into `dist/`. See [ADR-020](adr/ADR-020-self-contained-themes.md).
 
 ### Text inside a script
@@ -306,7 +323,7 @@ Check every page type (homepage, gallery index, gallery, photo, lightbox, blog i
 
 ### Long words
 
-Titles, captions and tags come from users, and some are long: a German compound such as "Grundstücksverkehrsgenehmigungszuständigkeitsübertragungsverordnung", a tag written as one word, a URL. None of them may widen the page or be cut off. What the built-in themes do:
+Titles, captions and tags come from users, and some are long: a German compound such as "Grundstücksverkehrsgenehmigungszuständigkeitsübertragungsverordnung", a tag written as one word, a URL. None of them may widen the page or be cut off, except where the whole text is one tap away: the lightbox captions in Editorial, Kiezkicker and Newspaper, and on phones the gallery title in the link back from a photo, end in dots. What the built-in themes do:
 
 - `overflow-wrap: break-word` on `body`: a word breaks only when it doesn't fit on a line at all; ordinary words never break.
 - Headings hyphenate in the page's language (`hyphens: auto`, relying on `<html lang>`), limited to long words (`hyphenate-limit-chars: 12 5 5`), so short words stay whole.
@@ -323,6 +340,13 @@ Screen readers read out the `alt` text of a photo. Take it from the `photoalt` f
 ```
 
 If the photo is only decoration, because a link next to it already says the same, use an empty `alt=""`. The built-in themes do this for some covers.
+
+### Lightbox and screen readers
+
+PhotoSwipe opens a dialog without a name and says nothing when the photo changes. The built-in themes add both in `assets/js/lightbox.js`:
+
+- `aria-label="Photo viewer"` and `aria-modal="true"` on `lightbox.element`: the dialog has a name, and screen readers leave out the page behind it.
+- A visually hidden element with `role="status"` that gets a new text with every photo: "Photo 2 of 9: Rain. Berlin, 2024.", from the photo's `alt` text.
 
 ### Space for photos
 
@@ -411,7 +435,7 @@ Declare the site's language on every page and in the feed, so browsers hyphenate
 | Page | Selectors |
 |---|---|
 | every page | `meta[name="generator"]`, `meta[name="description"]`, `meta[property="og:url"]`, `title`, `header .site-title`, `header .site-title a`, `.site-title__separator`, `.site-title__subtitle`, `nav.site-nav > a[href]`, `footer .site-credit`, `footer .social-links a[href]` |
-| homepage | `.gallery-grid[data-default-layout]` (`site.gallery_default_layout`), `img.hero__image`, `.hero__subtitle`, `section.homepage-intro` |
+| homepage | `.gallery-grid[data-default-layout]` (`site.gallery_default_layout`), `img.hero__image`, `img.hero__second-image` (only if the theme shows `hero_second`), `.hero__subtitle`, `section.homepage-intro` |
 | gallery index | `.gallery-index-content` (the overview's own text, `gallery_index_content`) |
 | gallery | `.gallery-grid[data-default-layout]` (`gallery.layout or site.gallery_default_layout`; leave the attribute out if the theme has no layouts) |
 | gallery index and gallery | `.gallery`, `.gallery-content`, `.page-subtitle`, `meta[property="og:description"]` (the gallery's description, also when `.page-subtitle` isn't shown), `h1`, `a` |

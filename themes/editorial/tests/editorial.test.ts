@@ -8,15 +8,21 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import sharp from 'sharp';
 import { createRenderingEngine } from '../../../src/rendering.js';
 import type { SiteConfig } from '../../../src/types.js';
 import {
   buildFixtureWithTheme,
   mediaBlocks,
+  outsideMedia,
   page,
   removeWorkDir,
   themeCss,
+  blend,
+  themeDir,
+  contrast,
 } from '../../../test/helpers/themes.js';
+import { openLightbox } from '../../../test/helpers/lightbox.js';
 
 const workDirs: string[] = [];
 
@@ -159,7 +165,190 @@ describe('the photo page', () => {
   });
 });
 
+describe('a gallery with photos of every shape', () => {
+  const gallery = 'site/content/photos/test-gallery';
+  const build = async (): Promise<
+    (name: string) => ReturnType<typeof page>
+  > => {
+    const site = await buildFixtureWithTheme('editorial', {
+      prepare: async (workDir) => {
+        // Next to the fixture's landscape test-photo
+        for (const [name, width, height] of [
+          ['a-upright', 80, 120],
+          ['z-square', 100, 100],
+        ] as const) {
+          await sharp({
+            create: { width, height, channels: 3, background: '#888888' },
+          })
+            .jpeg()
+            .toFile(resolve(workDir, gallery, `${name}.jpg`));
+        }
+      },
+    });
+    workDirs.push(site.workDir);
+    return (name) => page(site, `photography/test-gallery/${name}/index.html`);
+  };
+
+  it('puts the text beside upright and square photos, sized before they load', async () => {
+    const photo = await build();
+    const upright = (await photo('a-upright'))('.photo-detail');
+    expect(upright.hasClass('photo-detail--upright')).toBe(true);
+    expect(upright.attr('style')).toBe('--ratio: 0.6667');
+    const square = (await photo('z-square'))('.photo-detail');
+    expect(square.hasClass('photo-detail--upright')).toBe(true);
+    const landscape = (await photo('test-photo'))('.photo-detail');
+    expect(landscape.hasClass('photo-detail--upright')).toBe(false);
+  });
+});
+
+describe('title and text above the photos', () => {
+  it('share one column, justified only from 48em', async () => {
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    for (const path of ['photography', 'photography/test-gallery']) {
+      const $ = await page(site, `${path}/index.html`);
+      expect($('h1.page-title--gallery'), path).toHaveLength(1);
+    }
+    const css = await themeCss(site);
+    expect(css).toMatch(
+      /\.page-title--gallery,[^{}]*\.gallery-content[^{}]*\{\s*max-width: var\(--content-intro\)/u,
+    );
+    const justified = /\.gallery-content[^{}]*\{[^{}]*text-align: justify/u;
+    expect(mediaBlocks(css, '@media (min-width: 48em)')).toMatch(justified);
+    expect(outsideMedia(css, '@media (min-width: 48em)')).not.toMatch(
+      justified,
+    );
+  });
+});
+
+describe('small text and links', () => {
+  it('can be read on every background, in light and dark mode', () => {
+    const css = readFileSync(
+      resolve(themeDir('editorial'), 'assets', 'css', 'style.css'),
+      'utf-8',
+    );
+    // Light, dark by system, dark by button: each sets all of these
+    const values = (name: string): string[] =>
+      [...css.matchAll(new RegExp(`--color-${name}: (#\\w{6});`, 'gu'))].map(
+        ([, value = '']) => value,
+      );
+    const backgrounds = ['bg', 'bg-subtle', 'surface'].map(values);
+    for (const name of ['text-secondary', 'text-tertiary', 'highlight']) {
+      expect(values(name), name).toHaveLength(3);
+      values(name).forEach((color, mode) => {
+        for (const background of backgrounds) {
+          const below = background[mode] ?? '';
+          expect(
+            contrast(color, below),
+            `${name} ${color} on ${below}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    }
+  });
+});
+
+describe('the text marker in dark mode', () => {
+  it('is filled, and its text and links can be read on it', () => {
+    const css = readFileSync(
+      resolve(themeDir('editorial'), 'assets', 'css', 'style.css'),
+      'utf-8',
+    );
+    // Dark by system and dark by button; light mode's marker is see-through
+    const values = (name: string): string[] =>
+      [...css.matchAll(new RegExp(`--color-${name}: (#\\w{6});`, 'gu'))].map(
+        ([, value = '']) => value,
+      );
+    for (const ground of ['marker', 'marker-edge']) {
+      expect(values(ground), ground).toHaveLength(2);
+      for (const ink of ['marker-text', 'marker-link']) {
+        expect(values(ink), ink).toHaveLength(2);
+        values(ground).forEach((color, mode) => {
+          expect(
+            contrast(values(ink)[mode] ?? '', color),
+            `${ink} on ${ground}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        });
+      }
+    }
+  });
+
+  it('has room for the underline of a link, which would be lost below it', () => {
+    const css = readFileSync(
+      resolve(themeDir('editorial'), 'assets', 'css', 'style.css'),
+      'utf-8',
+    );
+    // Light first, then dark by system and dark by button
+    const values = (name: string): number[] =>
+      [...css.matchAll(new RegExp(`--marker-${name}: ([\\d.]+)em;`, 'gu'))].map(
+        ([, value = '']) => Number(value),
+      );
+    const [light = 0, ...dark] = values('space-below');
+    const [lightOffset = 0, ...darkOffset] = values('underline-offset');
+    expect(dark).toHaveLength(2);
+    expect(darkOffset).toHaveLength(2);
+    expect(Math.min(...dark)).toBeGreaterThan(light);
+    expect(Math.max(...darkOffset)).toBeLessThan(lightOffset);
+  });
+});
+
+describe('the way on', () => {
+  it('leads from a post to its tags', async () => {
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const post = await page(site, 'blog/hello-world/index.html');
+    expect(post('.post-list__tags a.tag').attr('href')).toMatch(
+      /\/tags\/test\/$/u,
+    );
+    const index = await page(site, 'blog/index.html');
+    expect(index('.post-list__tags a.tag')).toHaveLength(1);
+  });
+});
+
 describe('the layout script', () => {
+  it('switches the layout in a browser that blocks storage', async () => {
+    const site = await buildFixtureWithTheme('editorial');
+    workDirs.push(site.workDir);
+    const $ = await page(site, 'photography/test-gallery/index.html');
+    const script = $('script')
+      .toArray()
+      .map((el) => $(el).text())
+      .find((text) => text.includes('gallery-layout'));
+    const pressed = new Map<string, string>();
+    const button = (layout: string): object => ({
+      getAttribute: () => layout,
+      classList: { toggle: () => undefined },
+      setAttribute: (_: string, value: string) => pressed.set(layout, value),
+    });
+    const buttons = [button('grid'), button('masonry')];
+    let click: ((event: unknown) => void) | undefined;
+    const blocked = (): never => {
+      throw new Error('storage is blocked');
+    };
+    runInNewContext(script ?? '', {
+      document: {
+        querySelector: () => null,
+        querySelectorAll: (sel: string) =>
+          sel === '.layout-btn' ? buttons : [],
+        addEventListener: (_: string, handler: (event: unknown) => void) => {
+          click = handler;
+        },
+      },
+      window: { addEventListener: () => undefined },
+      localStorage: { getItem: blocked, setItem: blocked },
+    });
+    // Screen readers hear which layout is on
+    expect([...pressed]).toEqual([
+      ['grid', 'true'],
+      ['masonry', 'false'],
+    ]);
+    click?.({ target: { closest: () => buttons[1] } });
+    expect([...pressed]).toEqual([
+      ['grid', 'false'],
+      ['masonry', 'true'],
+    ]);
+  });
+
   it('runs without an error on a page without a photo grid', async () => {
     const site = await buildFixtureWithTheme('editorial');
     workDirs.push(site.workDir);
@@ -262,5 +451,102 @@ describe('tags without a page', () => {
     // A plain .tag already has the muted tag colour; only the link hovers
     expect(css).toMatch(/\.tag--no-page\s*\{[^}]*cursor:\s*default/u);
     expect(css).not.toMatch(/\.tag--no-page[^{]*:hover/u);
+  });
+});
+
+describe('editorial lightbox caption', () => {
+  it('ends the line of data with the licence, like one more item', async () => {
+    const { parts, show } = await openLightbox('editorial', [
+      { title: 'Rain', alt: '', date: '2024', license: 'all-rights-reserved' },
+      { title: 'Snow', alt: '', date: '2025', license: 'CC-BY-4.0' },
+      { title: 'Fog', alt: '', license: 'CC0-1.0' },
+    ]);
+    const line = (): string =>
+      /<span class="pswp-caption__meta">(.*)<\/span>/u.exec(
+        parts.find((el) => el.className.includes('pswp-caption'))?.innerHTML ??
+          '',
+      )?.[1] ?? '';
+    expect(line()).toBe('2024 &middot; \u00A9 All Rights Reserved');
+    // a Creative Commons licence links to its text
+    show(1);
+    expect(line()).toMatch(
+      /^2025 &middot; <a class="pswp-caption__license" href="https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/"[^>]*>CC BY 4\.0<\/a>$/u,
+    );
+    // no dot before the first item
+    show(2);
+    expect(line()).toMatch(/^<a /u);
+  });
+
+  it('has one line for every photo, on phones two', async () => {
+    const photo = {
+      title: 'Rain',
+      alt: '',
+      location: 'Berlin',
+      camera: 'Leica',
+      date: '2024',
+      license: 'CC0-1.0',
+    };
+    const data = async (isPhone: boolean, width: number): Promise<string> => {
+      const { parts } = await openLightbox('editorial', [photo], {
+        isPhone,
+        width,
+      });
+      const caption = parts.find((el) => el.className.includes('pswp-caption'));
+      return (
+        /<span class="pswp-caption__meta">(.*)<\/span>/u
+          .exec(caption?.innerHTML ?? '')?.[1]
+          ?.replace(/<[^>]*>/gu, '')
+          .replaceAll(' &middot; ', ', ') ?? ''
+      );
+    };
+    // One line with the title: the least important data goes first
+    expect(await data(false, 99)).toBe('Berlin, Leica, 2024, CC0 1.0');
+    expect(await data(false, 28)).toBe('Berlin, 2024, CC0 1.0');
+    expect(await data(false, 21)).toBe('Berlin, CC0 1.0');
+    expect(await data(false, 12)).toBe('Berlin');
+    expect(await data(false, 5)).toBe('');
+    // Phones: a line of its own, without the camera; the place always stays
+    expect(await data(true, 99)).toBe('Berlin, 2024, CC0 1.0');
+    expect(await data(true, 20)).toBe('Berlin, CC0 1.0');
+    expect(await data(true, 2)).toBe('Berlin');
+
+    const css = readFileSync(
+      resolve(themeDir('editorial'), 'assets', 'css', 'lightbox.css'),
+      'utf-8',
+    );
+    expect(css).toMatch(/\.pswp-caption \{[^}]*white-space:\s*nowrap/u);
+    expect(css).not.toMatch(/flex-wrap:\s*wrap/u);
+    // the second line is there even without data
+    expect(css).toMatch(/grid-template-rows:\s*auto minmax\(1\.25rem, auto\)/u);
+  });
+
+  it('can be read on the lightest photo, the licence too', () => {
+    const css = readFileSync(
+      resolve(themeDir('editorial'), 'assets', 'css', 'lightbox.css'),
+      'utf-8',
+    );
+    const last = (selector: string, property: string): string =>
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(([, head = '']) =>
+          head
+            .replace(/\/\*[\s\S]*?\*\//gu, '')
+            .split(',')
+            .some((part) => part.trim() === selector),
+        )
+        .map(
+          ([, , body = '']) =>
+            new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`, 'u').exec(
+              body,
+            )?.[1],
+        )
+        .filter((value) => value !== undefined)
+        .pop() ?? '';
+    const bar = blend(last('.pswp-caption', 'background'), '#ffffff');
+    for (const text of ['.pswp-caption__meta', '.pswp-caption__link']) {
+      const ratio = contrast(blend(last(text, 'color'), bar), bar);
+      expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    }
+    // the licence has the colour of the line it stands in
+    expect(last('.pswp-caption__license', 'color')).toBe('inherit');
   });
 });

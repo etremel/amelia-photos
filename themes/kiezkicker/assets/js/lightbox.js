@@ -32,11 +32,25 @@
     grids.forEach(function (grid) {
       // Read display-field config from data attribute (default: show all)
       var fieldsAttr = grid.getAttribute('data-lightbox-fields') || '';
-      var displayFields = fieldsAttr ? fieldsAttr.split(',') : ['date', 'camera', 'lens', 'settings', 'location', 'tags', 'photographer', 'license'];
+      var displayFields = fieldsAttr
+        ? fieldsAttr.split(',')
+        : [
+            'date',
+            'camera',
+            'lens',
+            'settings',
+            'location',
+            'tags',
+            'photographer',
+            'license',
+          ];
 
       grid.addEventListener('click', function (e) {
         var item = e.target.closest('.gallery-item');
         if (!item) return;
+        // With a modifier key the browser opens the photo page, in a new tab
+        // or window
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
 
         var items = Array.from(grid.querySelectorAll('.gallery-item'));
@@ -65,13 +79,59 @@
     });
   }
 
+  /** What a screen reader says when another photo appears. */
+  function announcement(data, position, count) {
+    var text = data.alt || data.title;
+    return 'Photo ' + position + ' of ' + count + (text ? ': ' + text : '');
+  }
+
   function openLightbox(slides, index, displayFields) {
+    // The caption is one line. What fits depends on the photo and the window,
+    // so it is measured here before it is shown. Each photo leaves exactly the
+    // room its caption needs, so the paper strip never covers it.
+    var ruler = document.createElement('div');
+    ruler.className = 'pswp-caption';
+    ruler.style.cssText = 'position: fixed; visibility: hidden';
+    ruler.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(ruler);
+
+    function captionFor(data) {
+      var isPhone = window.matchMedia(PHONE).matches;
+      return (
+        shortenCaption(displayFields, function (fields) {
+          ruler.innerHTML = captionHtml(data, fields, isPhone);
+          return fitsOneLine(ruler) ? ruler.innerHTML : null;
+        }) || ruler.innerHTML
+      );
+    }
+
+    function showCaption(el) {
+      var slide = lightbox.currSlide;
+      el.innerHTML = slide && slide.data ? captionFor(slide.data) : '';
+      // With a mouse, a title cut off by dots can still be read
+      var title = el.querySelector('.pswp-caption__title');
+      if (title && title.scrollWidth > title.clientWidth) {
+        title.title = slide.data.title;
+      }
+    }
+
+    function padding(viewport, data) {
+      ruler.innerHTML = captionFor(data);
+      return {
+        top: 60,
+        bottom: ruler.offsetHeight + 20,
+        left: 20,
+        right: 20,
+      };
+    }
+
     var pswpOptions = {
       dataSource: slides,
       index: index,
-      bgOpacity: 0.95,
+      // the desk is solid: the gallery never shows through
+      bgOpacity: 1,
       showHideAnimationType: 'fade',
-      padding: { top: 60, bottom: 80, left: 20, right: 20 },
+      paddingFn: padding,
       closeOnVerticalDrag: true,
 
       // Custom caption
@@ -82,6 +142,30 @@
 
     // Add custom caption UI
     lightbox.on('uiRegister', function () {
+      // Without these, a screen reader announces a dialog without a name and
+      // may go on reading the page behind it
+      lightbox.element.setAttribute('aria-label', 'Photo viewer');
+      lightbox.element.setAttribute('aria-modal', 'true');
+      lightbox.ui.registerElement({
+        name: 'announcement',
+        isButton: false,
+        appendTo: 'root',
+        onInit: function (el) {
+          el.className = 'visually-hidden';
+          el.setAttribute('role', 'status');
+          lightbox.on('change', function () {
+            var slide = lightbox.currSlide;
+            el.textContent =
+              slide && slide.data
+                ? announcement(
+                    slide.data,
+                    lightbox.currIndex + 1,
+                    slides.length,
+                  )
+                : '';
+          });
+        },
+      });
       lightbox.ui.registerElement({
         name: 'custom-caption',
         order: 9,
@@ -91,17 +175,10 @@
           el.classList.add('pswp-caption');
 
           lightbox.on('change', function () {
-            var slide = lightbox.currSlide;
-            if (!slide || !slide.data) {
-              el.innerHTML = '';
-              return;
-            }
-
-            el.innerHTML = captionHtml(
-              slide.data,
-              displayFields,
-              window.matchMedia(PHONE).matches,
-            );
+            showCaption(el);
+          });
+          lightbox.on('resize', function () {
+            showCaption(el);
           });
         },
       });
@@ -122,6 +199,10 @@
       }
       tape.style.width = e.width + 'px';
       tape.style.height = e.height + 'px';
+    });
+
+    lightbox.on('destroy', function () {
+      ruler.remove();
     });
 
     lightbox.init();
@@ -154,14 +235,16 @@
   /**
    * The caption under the photo, as HTML. `displayFields` is the site's
    * lightbox_display_fields. On phones the caption is just the title and
-   * the link to the photo page, which lists everything else.
+   * a short link to the photo page, which lists everything else.
    */
   function captionHtml(data, displayFields, isPhone) {
     var parts = [];
 
     if (data.title) {
       parts.push(
-        '<span class="pswp-caption__title">' + escapeHtml(data.title) + '</span>',
+        '<span class="pswp-caption__title">' +
+          escapeHtml(data.title) +
+          '</span>',
       );
     }
 
@@ -173,11 +256,48 @@
       parts.push(
         '<a class="pswp-caption__link" href="' +
           escapeHtml(data.permalink) +
-          '">View details &rarr;</a>',
+          '">' +
+          (isPhone ? 'Details' : 'View details') +
+          ' &rarr;</a>',
       );
     }
 
     return parts.join('');
+  }
+
+  // What the caption leaves out first if it doesn't fit; the photo page has it
+  var LESS_IMPORTANT_FIRST = [
+    'camera',
+    'date',
+    'photographer',
+    'license',
+    'location',
+  ];
+
+  /**
+   * Tries the caption with all fields, then with one less at a time.
+   * `attempt` gets the fields and returns the caption, or null if it is too
+   * long. Null if not even the title alone fits: then the CSS cuts it.
+   */
+  function shortenCaption(displayFields, attempt) {
+    var fields = displayFields.slice();
+    var caption = attempt(fields);
+    LESS_IMPORTANT_FIRST.forEach(function (field) {
+      if (caption !== null || fields.indexOf(field) === -1) return;
+      fields = fields.filter(function (name) {
+        return name !== field;
+      });
+      caption = attempt(fields);
+    });
+    return caption;
+  }
+
+  function fitsOneLine(el) {
+    var title = el.querySelector('.pswp-caption__title');
+    return (
+      el.scrollWidth <= el.clientWidth &&
+      (!title || title.scrollWidth <= title.clientWidth)
+    );
   }
 
   // Place, camera, date, photographer and licence, as far as chosen
@@ -185,8 +305,6 @@
     var show = function (field) {
       return displayFields.indexOf(field) !== -1;
     };
-    var parts = [];
-
     var meta = [];
     if (show('location') && data.location) meta.push(escapeHtml(data.location));
     if (show('camera') && data.camera) meta.push(escapeHtml(data.camera));
@@ -195,33 +313,26 @@
       meta.push('by ' + escapeHtml(data.photographer));
     }
 
-    if (meta.length) {
-      parts.push(
-        '<span class="pswp-caption__meta">' + meta.join(' &middot; ') + '</span>',
+    if (show('license') && data.license) {
+      var licenseLabel = escapeHtml(
+        LICENSE_LABELS[data.license] || data.license,
+      );
+      var licenseUrl = LICENSE_URLS[data.license];
+      meta.push(
+        licenseUrl
+          ? '<a class="pswp-caption__license" href="' +
+              escapeHtml(licenseUrl) +
+              '" target="_blank" rel="noopener noreferrer">' +
+              licenseLabel +
+              '</a>'
+          : licenseLabel,
       );
     }
 
-    if (show('license') && data.license) {
-      var licenseLabel = LICENSE_LABELS[data.license] || data.license;
-      var licenseUrl = LICENSE_URLS[data.license];
-      if (licenseUrl) {
-        parts.push(
-          '<a class="pswp-caption__license" href="' +
-            escapeHtml(licenseUrl) +
-            '" target="_blank" rel="noopener noreferrer">' +
-            escapeHtml(licenseLabel) +
-            '</a>',
-        );
-      } else {
-        parts.push(
-          '<span class="pswp-caption__license">' +
-            escapeHtml(licenseLabel) +
-            '</span>',
-        );
-      }
-    }
-
-    return parts;
+    if (!meta.length) return [];
+    return [
+      '<span class="pswp-caption__meta">' + meta.join(' &middot; ') + '</span>',
+    ];
   }
 
   // Text and attribute values alike: quotes too, for href="..."
@@ -234,7 +345,7 @@
       .replace(/'/g, '&#39;');
   }
 
-  window.KKLightbox = { caption: captionHtml };
+  window.KKLightbox = { caption: captionHtml, shorten: shortenCaption };
 
   // Init on DOM ready
   if (document.readyState === 'loading') {

@@ -21,12 +21,16 @@ import { stringify as stringifyYaml } from 'yaml';
 import { loadTheme } from '../../../src/theme.js';
 import {
   buildFixtureWithTheme,
+  contrast,
+  type FixtureBuild,
+  type FixtureBuildOptions,
   page,
   removeWorkDir,
   themeCss,
-  type FixtureBuild,
-  type FixtureBuildOptions,
+  blend,
+  themeDir,
 } from '../../../test/helpers/themes.js';
+import { openLightbox } from '../../../test/helpers/lightbox.js';
 
 const THEMES_DIR = resolve(import.meta.dirname, '..', '..');
 
@@ -187,23 +191,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await Promise.all(workDirs.map((d) => removeWorkDir(d)));
 });
-
-/** sRGB relative luminance of a #rrggbb colour. */
-function luminance(hex: string): number {
-  const channel = (i: number): number => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
-    number,
-    number,
-  ];
-  return (hi + 0.05) / (lo + 0.05);
-}
 
 /** The --np-* colour tokens of the first block opened by `head`. */
 function tokens(css: string, head: string): Record<string, string> {
@@ -773,5 +760,102 @@ describe('newspaper: hidden photos', () => {
     expect(listed('.np-section-line__facts').text()).toContain(
       'Picture 1 of 1',
     );
+  });
+});
+
+describe('newspaper lightbox caption', () => {
+  it('ends the line of data with the licence, like one more item', async () => {
+    const { parts, show } = await openLightbox('newspaper', [
+      { title: 'Rain', alt: '', date: '2024', license: 'all-rights-reserved' },
+      { title: 'Snow', alt: '', date: '2025', license: 'CC-BY-4.0' },
+      { title: 'Fog', alt: '', license: 'CC0-1.0' },
+    ]);
+    const line = (): string =>
+      /<span class="pswp-caption__meta">(.*)<\/span>/u.exec(
+        parts.find((el) => el.className.includes('pswp-caption'))?.innerHTML ??
+          '',
+      )?.[1] ?? '';
+    expect(line()).toBe('2024 &middot; \u00A9 All Rights Reserved');
+    // a Creative Commons licence links to its text
+    show(1);
+    expect(line()).toMatch(
+      /^2025 &middot; <a class="pswp-caption__license" href="https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/"[^>]*>CC BY 4\.0<\/a>$/u,
+    );
+    // no dot before the first item
+    show(2);
+    expect(line()).toMatch(/^<a /u);
+  });
+
+  it('has one line for every photo, on phones two', async () => {
+    const photo = {
+      title: 'Rain',
+      alt: '',
+      location: 'Berlin',
+      camera: 'Leica',
+      date: '2024',
+      license: 'CC0-1.0',
+    };
+    const data = async (isPhone: boolean, width: number): Promise<string> => {
+      const { parts } = await openLightbox('newspaper', [photo], {
+        isPhone,
+        width,
+      });
+      const caption = parts.find((el) => el.className.includes('pswp-caption'));
+      return (
+        /<span class="pswp-caption__meta">(.*)<\/span>/u
+          .exec(caption?.innerHTML ?? '')?.[1]
+          ?.replace(/<[^>]*>/gu, '')
+          .replaceAll(' &middot; ', ', ') ?? ''
+      );
+    };
+    // One line with the title: the least important data goes first
+    expect(await data(false, 99)).toBe('Berlin, Leica, 2024, CC0 1.0');
+    expect(await data(false, 28)).toBe('Berlin, 2024, CC0 1.0');
+    expect(await data(false, 21)).toBe('Berlin, CC0 1.0');
+    expect(await data(false, 12)).toBe('Berlin');
+    expect(await data(false, 5)).toBe('');
+    // Phones: a line of its own, without the camera; the place always stays
+    expect(await data(true, 99)).toBe('Berlin, 2024, CC0 1.0');
+    expect(await data(true, 20)).toBe('Berlin, CC0 1.0');
+    expect(await data(true, 2)).toBe('Berlin');
+
+    const css = readFileSync(
+      resolve(themeDir('newspaper'), 'assets', 'css', 'lightbox.css'),
+      'utf-8',
+    );
+    expect(css).toMatch(/\.pswp-caption \{[^}]*white-space:\s*nowrap/u);
+    expect(css).not.toMatch(/flex-wrap:\s*wrap/u);
+    // the second line is there even without data
+    expect(css).toMatch(/grid-template-rows:\s*auto minmax\(1\.25rem, auto\)/u);
+  });
+
+  it('can be read on the lightest photo, the licence too', () => {
+    const css = readFileSync(
+      resolve(themeDir('newspaper'), 'assets', 'css', 'lightbox.css'),
+      'utf-8',
+    );
+    const last = (selector: string, property: string): string =>
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(([, head = '']) =>
+          head
+            .replace(/\/\*[\s\S]*?\*\//gu, '')
+            .split(',')
+            .some((part) => part.trim() === selector),
+        )
+        .map(
+          ([, , body = '']) =>
+            new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`, 'u').exec(
+              body,
+            )?.[1],
+        )
+        .filter((value) => value !== undefined)
+        .pop() ?? '';
+    const bar = blend(last('.pswp-caption', 'background'), '#ffffff');
+    for (const text of ['.pswp-caption__meta', '.pswp-caption__link']) {
+      const ratio = contrast(blend(last(text, 'color'), bar), bar);
+      expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    }
+    // the licence has the colour of the line it stands in
+    expect(last('.pswp-caption__license', 'color')).toBe('inherit');
   });
 });
