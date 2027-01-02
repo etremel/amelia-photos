@@ -9,14 +9,19 @@ galleries:
     description: Photos of hummingbirds
     listed: true
 
-  - slug: water-birds
-    title: Water Birds
-    description: Ducks, cranes, sandpipers, and other water birds
+  - slug: shorebirds
+    title: Shorebirds
+    description: Cranes, sandpipers, and other shorebirds
     listed: true
 
   - slug: birds-of-prey
     title: Birds of Prey
     description: Hawks, owls, and other birds of prey
+    listed: true
+
+  - slug: waterfowl
+    title: Waterfowl and Marsh Birds
+    description: Waterfowl and marsh-dwelling birds
     listed: true
 
   - slug: post-assets

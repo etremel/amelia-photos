@@ -4,7 +4,8 @@ title: "Amelia Hall Photography"
 # after the title in the navigation bar (separated by a dash).
 # subtitle: "Landscapes & Portraits"
 # Short site description — used in OpenGraph previews when sharing your homepage.
-# description: "Photography portfolio by Your Name"
+description: "Photography portfolio by Amelia Hall"
+language: en
 theme: editorial
 recent_shots_count: 10
 # Default license for all photos (can be overridden per-photo in sidecar YAML).
@@ -47,8 +48,8 @@ navigation:
     url: photography
   - label: Tags
     url: tags
-  - label: Blog
-    url: blog
+  - label: Published and Featured
+    url: page:published
   - label: About
     url: page:about
   - label: Contact
@@ -57,7 +58,7 @@ navigation:
 # Hero image for the homepage. Set to "gallery-slug/photo-slug" to pin a
 # specific photo. If omitted, the first landscape photo from recent shots
 # is used automatically.
-hero_image: songbirds/palmwarbleronfence
+hero_image: waterfowl/mirror-teal
 
 # Which metadata fields to show on photo detail pages.
 # Options: date, camera, lens, settings, location, tags, photographer, license
